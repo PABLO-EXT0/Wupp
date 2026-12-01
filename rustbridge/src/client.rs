@@ -14,6 +14,7 @@ use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::waproto::whatsapp::device_props::{AppVersion, PlatformType};
 use whatsapp_rust::AndroidCompanionConfig;
 
+use crate::android_http::AndroidNativeHttpClient;
 use crate::events::handle_sdk_event;
 use crate::jid_helpers::canonical_jid_str;
 use crate::meta_db::init_storage;
@@ -34,6 +35,10 @@ struct AndroidCompanionFileConfig {
     locale_language: String,
     #[serde(default = "default_country")]
     locale_country: String,
+    #[serde(default)]
+    mcc: Option<String>,
+    #[serde(default)]
+    mnc: Option<String>,
 }
 
 fn default_lang() -> String {
@@ -52,17 +57,27 @@ fn load_android_companion_config(files_dir: &str) -> Option<AndroidCompanionConf
         return None;
     }
     let [p, s, t, q] = parsed.app_version;
-    Some(
-        AndroidCompanionConfig::new(
-            (p, s, t, q),
-            parsed.os_version,
-            parsed.os_build_number,
-            parsed.manufacturer,
-            parsed.device,
-            parsed.phone_id,
-        )
-        .with_locale(parsed.locale_language, parsed.locale_country),
+    let mut cfg = AndroidCompanionConfig::new(
+        (p, s, t, q),
+        parsed.os_version,
+        parsed.os_build_number,
+        parsed.manufacturer,
+        parsed.device,
+        parsed.phone_id,
     )
+    .with_locale(parsed.locale_language, parsed.locale_country);
+    if let (Some(mcc), Some(mnc)) = (parsed.mcc, parsed.mnc) {
+        let mcc = mcc.trim();
+        let mnc = mnc.trim();
+        if mcc.len() == 3
+            && (2..=3).contains(&mnc.len())
+            && mcc.bytes().all(|b| b.is_ascii_digit())
+            && mnc.bytes().all(|b| b.is_ascii_digit())
+        {
+            cfg = cfg.with_mcc_mnc(mcc, mnc);
+        }
+    }
+    Some(cfg)
 }
 
 /// Opens `filesDir/wa_rust.db`, initializes bridge metadata tables, builds the WhatsApp
@@ -88,26 +103,42 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
     *runtime.shared_db.write().unwrap_or_else(|e| e.into_inner()) = Some(shared);
 
     let android_companion = load_android_companion_config(&files_dir);
+    let use_android_http = android_companion.is_some() && runtime.has_http_bridge_class();
     let rt_events = Arc::clone(&runtime);
     let bot = if let Some(ref cfg) = android_companion {
         let tcp_factory = cfg
             .build_tcp_transport_factory(Arc::new(TokioRuntime))
             .map_err(|e| format!("failed to configure native TCP transport: {e}"))?;
-        Bot::builder()
+        let base_builder = Bot::builder()
             .with_backend(backend)
             .with_presence_policy(PresencePolicy::Manual)
             .with_transport_factory_arc(tcp_factory)
             .with_android_companion(cfg)
-            .map_err(|e| format!("failed to configure Android companion profile: {e}"))?
-            .on_event(move |event, client| {
-                let rt_clone = Arc::clone(&rt_events);
-                async move {
-                    handle_sdk_event(rt_clone, event, client).await;
-                }
-            })
-            .build()
-            .await
-            .map_err(|e| format!("failed to build Android companion bot: {e}"))?
+            .map_err(|e| format!("failed to configure Android companion profile: {e}"))?;
+        if use_android_http {
+            base_builder
+                .with_http_client(AndroidNativeHttpClient::new(Arc::clone(&runtime)))
+                .on_event(move |event, client| {
+                    let rt_clone = Arc::clone(&rt_events);
+                    async move {
+                        handle_sdk_event(rt_clone, event, client).await;
+                    }
+                })
+                .build()
+                .await
+                .map_err(|e| format!("failed to build Android companion bot: {e}"))?
+        } else {
+            base_builder
+                .on_event(move |event, client| {
+                    let rt_clone = Arc::clone(&rt_events);
+                    async move {
+                        handle_sdk_event(rt_clone, event, client).await;
+                    }
+                })
+                .build()
+                .await
+                .map_err(|e| format!("failed to build Android companion bot: {e}"))?
+        }
     } else {
         let mut device_os_ver = AppVersion::default();
         device_os_ver.primary = Some(10);
@@ -145,8 +176,11 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
             .unwrap_or_else(|e| e.into_inner()) = Some(media_ua.clone());
         let (p, s, t, q) = cfg.app_version;
         let phone_id_prefix: String = cfg.phone_id.chars().take(8).collect();
+        let mcc = cfg.mcc.as_deref().unwrap_or("000");
+        let mnc = cfg.mnc.as_deref().unwrap_or("000");
+        let http_stack = if use_android_http { "ANDROID_BORINGSSL" } else { "RUSTLS_FALLBACK" };
         runtime.emit_log(format!(
-            "[EXP-DIAG] INIT mode=ANDROID_COMPANION_TCP host={}:{}|{} version={p}.{s}.{t}.{q} os=Android/{} build={} device={}/{} phoneId={phone_id_prefix}... mediaUA={media_ua} loggedIn={is_logged_in} deviceSlot={device_slot}",
+            "[EXP-DIAG] INIT mode=ANDROID_COMPANION_TCP host={}:{}|{} version={p}.{s}.{t}.{q} os=Android/{} build={} device={}/{} mcc={mcc} mnc={mnc} http={http_stack} phoneId={phone_id_prefix}... mediaUA={media_ua} loggedIn={is_logged_in} deviceSlot={device_slot}",
             cfg.tcp_host,
             cfg.tcp_port_primary,
             cfg.tcp_port_fallback,

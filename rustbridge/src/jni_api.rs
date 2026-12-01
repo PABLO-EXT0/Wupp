@@ -41,7 +41,7 @@ fn get_rt(env: &mut JNIEnv) -> Option<Arc<BridgeRuntime>> {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeInitClient<'a>(
     mut env: JNIEnv<'a>,
-    _cls: JClass<'a>,
+    cls: JClass<'a>,
     files_dir: JString<'a>,
     callback: JObject<'a>,
 ) {
@@ -55,6 +55,7 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeInitClie
         throw_rt(&mut env, "failed to retain callback GlobalRef");
         return;
     };
+    let cls_ref = env.new_global_ref(cls).ok();
 
     let rt = match BridgeRuntime::init_global(jvm, cb_ref) {
         Ok(rt) => rt,
@@ -63,6 +64,9 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeInitClie
             return;
         }
     };
+    if let Some(c) = cls_ref {
+        rt.set_http_bridge_class(c);
+    }
 
     if let Err(e) = rt.rt.block_on(client::init_client(Arc::clone(&rt), dir)) {
         throw_rt(&mut env, &e);

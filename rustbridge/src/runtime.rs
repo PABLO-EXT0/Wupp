@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use jni::objects::{GlobalRef, JObject, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JValue};
 use jni::JavaVM;
 use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, Semaphore};
@@ -20,6 +20,7 @@ pub struct BridgeRuntime {
     pub rt: Runtime,
     jvm: JavaVM,
     callback: RwLock<Option<GlobalRef>>,
+    http_bridge_class: RwLock<Option<GlobalRef>>,
     event_tx: mpsc::Sender<(Cow<'static, str>, String)>,
 
     pub files_dir: RwLock<String>,
@@ -79,6 +80,7 @@ impl BridgeRuntime {
             rt,
             jvm,
             callback: RwLock::new(Some(callback)),
+            http_bridge_class: RwLock::new(None),
             event_tx,
             files_dir: RwLock::new(String::new()),
             client: RwLock::new(None),
@@ -117,6 +119,101 @@ impl BridgeRuntime {
 
         let _ = BRIDGE.set(Arc::clone(&runtime));
         Ok(Arc::clone(BRIDGE.get().expect("BRIDGE initialized")))
+    }
+
+    pub fn set_http_bridge_class(&self, cls: GlobalRef) {
+        *self
+            .http_bridge_class
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(cls);
+    }
+
+    pub fn has_http_bridge_class(&self) -> bool {
+        self.http_bridge_class
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// Executes an HTTPS request through Android's native `Whatsbridge.executeNativeHttp`
+    /// (Conscrypt/BoringSSL). Returns `Ok((status_code, body))` or `Err((is_timeout, msg))`.
+    pub fn execute_android_http(
+        &self,
+        method: &str,
+        url: &str,
+        headers_json: &str,
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), (bool, String)> {
+        let cls_ref = self
+            .http_bridge_class
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| (false, "Android HTTP bridge class not initialized".to_string()))?;
+
+        let mut env = self
+            .jvm
+            .attach_current_thread()
+            .map_err(|e| (false, format!("JNI attach failed: {e}")))?;
+
+        let j_method = env
+            .new_string(method)
+            .map_err(|e| (false, format!("JNI method string failed: {e}")))?;
+        let j_url = env
+            .new_string(url)
+            .map_err(|e| (false, format!("JNI url string failed: {e}")))?;
+        let j_headers = env
+            .new_string(headers_json)
+            .map_err(|e| (false, format!("JNI headers string failed: {e}")))?;
+        let j_body: JObject = match body {
+            Some(bytes) => env
+                .byte_array_from_slice(bytes)
+                .map_err(|e| (false, format!("JNI body byte[] failed: {e}")))?
+                .into(),
+            None => JObject::null(),
+        };
+
+        let cls: &JClass = cls_ref.as_obj().into();
+        let res = env.call_static_method(
+            cls,
+            "executeNativeHttp",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[B)[B",
+            &[
+                JValue::Object(&j_method),
+                JValue::Object(&j_url),
+                JValue::Object(&j_headers),
+                JValue::Object(&j_body),
+            ],
+        );
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return Err((false, "Android executeNativeHttp threw a Java exception".to_string()));
+        }
+        let ret_obj = res
+            .map_err(|e| (false, format!("JNI executeNativeHttp call failed: {e}")))?
+            .l()
+            .map_err(|e| (false, format!("JNI executeNativeHttp return unwrap failed: {e}")))?;
+        if ret_obj.is_null() {
+            return Err((false, "Android executeNativeHttp returned null".to_string()));
+        }
+        let arr = JByteArray::from(ret_obj);
+        let raw = env
+            .convert_byte_array(arr)
+            .map_err(|e| (false, format!("JNI byte[] conversion failed: {e}")))?;
+        if raw.len() < 2 {
+            return Err((false, "Android executeNativeHttp returned truncated frame".to_string()));
+        }
+        let code = u16::from_be_bytes([raw[0], raw[1]]);
+        let payload = raw[2..].to_vec();
+        if code == 0xFFFF {
+            let msg = String::from_utf8_lossy(&payload).into_owned();
+            return Err((true, msg));
+        }
+        if code == 0x0000 {
+            let msg = String::from_utf8_lossy(&payload).into_owned();
+            return Err((false, msg));
+        }
+        Ok((code, payload))
     }
 
     /// Returns the initialized global runtime if `initClient` has already run.

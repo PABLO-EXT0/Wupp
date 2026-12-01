@@ -1,3 +1,4 @@
+mod android_http;
 mod client;
 mod contacts_groups;
 mod events;

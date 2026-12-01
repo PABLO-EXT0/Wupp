@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 android_logger = "0.14"
 async-channel = "2.5"
+async-trait = "0.1"
 base64 = "0.23"
 bytes = "1.10"
 diesel = { version = "2.4.0", default-features = false, features = ["sqlite"] }
