@@ -20,7 +20,7 @@ log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.50", features = ["rt-multi-thread", "sync", "time", "macros"] }
-whatsapp-rust = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev = "2675556647d0247306eef269fa8e959a46e31829", default-features = false, features = [
+whatsapp-rust = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev = "87beed85d71862e1143c293d4f34409de8e8eb5f", default-features = false, features = [
     "sqlite-storage-bundled",
     "tokio-transport",
     "tokio-tcp-transport",
@@ -30,7 +30,7 @@ whatsapp-rust = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev 
     "voip-encoded",
     "voip-relay-native",
 ] }
-whatsapp-rust-sqlite-storage = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev = "2675556647d0247306eef269fa8e959a46e31829", default-features = false, features = ["bundled-sqlite"] }
+whatsapp-rust-sqlite-storage = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev = "87beed85d71862e1143c293d4f34409de8e8eb5f", default-features = false, features = ["bundled-sqlite"] }
 
 [profile.release]
 opt-level = 3
