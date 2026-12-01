@@ -134,15 +134,31 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
     };
 
     let client = bot.client();
-    if android_companion.is_none() {
+    let snap = client.persistence_manager().get_device_snapshot();
+    let is_logged_in = snap.pn.is_some() || snap.lid.is_some();
+    let device_slot = snap.pn.as_ref().map(|j| j.device).unwrap_or(0);
+    if let Some(ref cfg) = android_companion {
+        let (p, s, t, q) = cfg.app_version;
+        let phone_id_prefix: String = cfg.phone_id.chars().take(8).collect();
+        runtime.emit_log(format!(
+            "[EXP-DIAG] INIT mode=ANDROID_COMPANION_TCP host={}:{}|{} version={p}.{s}.{t}.{q} os=Android/{} build={} device={}/{} phoneId={phone_id_prefix}... mediaUA={} loggedIn={is_logged_in} deviceSlot={device_slot}",
+            cfg.tcp_host,
+            cfg.tcp_port_primary,
+            cfg.tcp_port_fallback,
+            cfg.os_version,
+            cfg.os_build_number,
+            cfg.manufacturer,
+            cfg.device,
+            cfg.media_user_agent(),
+        ));
+    } else {
         let mut profile = ClientProfile::web();
         profile.os_version = "10.0.0".to_string();
         client.set_client_profile(profile).await;
-    } else {
-        runtime.emit_log("Initialized experimental native Android companion mode (raw TCP)");
+        runtime.emit_log(format!(
+            "[EXP-DIAG] INIT mode=WEB_COMPANION_WS loggedIn={is_logged_in} deviceSlot={device_slot}"
+        ));
     }
-    let snap = client.persistence_manager().get_device_snapshot();
-    let is_logged_in = snap.pn.is_some() || snap.lid.is_some();
     runtime.logged_in.store(is_logged_in, Ordering::SeqCst);
     let own_jid = snap
         .pn

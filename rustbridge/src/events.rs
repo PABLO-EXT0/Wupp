@@ -32,6 +32,10 @@ async fn resolve_chat_alt_jid(client: &Client, jid: &Jid) -> String {
 pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, client: Arc<Client>) {
     match &*event {
         Event::PairingQrCode(qr) => {
+            runtime.emit_log(format!(
+                "[EXP-DIAG] QR_ISSUED timeoutSecs={}",
+                qr.timeout.as_secs()
+            ));
             runtime.emit_json(
                 "QR",
                 json!({
@@ -40,6 +44,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             );
         }
         Event::PairingCode(pc) => {
+            runtime.emit_log("[EXP-DIAG] PAIR_CODE_ISSUED");
             runtime.emit_json(
                 "PAIR_CODE",
                 json!({
@@ -48,10 +53,14 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             );
         }
         Event::PairingCodeError(err) => {
-            runtime.emit_log(format!("Pairing code error: {}", err.error));
+            runtime.emit_log(format!("[EXP-DIAG] PAIR_CODE_ERROR err={}", err.error));
         }
         Event::PairSuccess(ok) => {
             runtime.logged_in.store(true, Ordering::SeqCst);
+            runtime.emit_log(format!(
+                "[EXP-DIAG] PAIR_SUCCESS platform={} deviceSlot={}",
+                ok.platform, ok.id.device
+            ));
             let own_jid = canonical_jid_str(&ok.id.to_string());
             runtime.emit_json(
                 "CONNECTION_STATE",
@@ -62,13 +71,21 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
                 }),
             );
         }
-        Event::Connected(_) => {
+        Event::Connected(conn) => {
             runtime.connected.store(true, Ordering::SeqCst);
             runtime.terminal_stop.store(false, Ordering::SeqCst);
             runtime.rate_limit_until_unix.store(0, Ordering::SeqCst);
             let snap = client.persistence_manager().get_device_snapshot();
             let logged = snap.pn.is_some() || snap.lid.is_some();
             runtime.logged_in.store(logged, Ordering::SeqCst);
+            let device_slot = snap.pn.as_ref().map(|j| j.device).unwrap_or(0);
+            runtime.emit_log(format!(
+                "[EXP-DIAG] CONNECTED loggedIn={logged} deviceSlot={device_slot} version={}.{}.{} fallback={:?}",
+                snap.app_version_primary,
+                snap.app_version_secondary,
+                snap.app_version_tertiary,
+                conn.app_version_fallback.as_ref().map(|f| format!("{:?}", f.reason)),
+            ));
             let own_pn = snap
                 .pn
                 .as_ref()
@@ -121,6 +138,11 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
         }
         Event::Disconnected(disc) => {
             runtime.connected.store(false, Ordering::SeqCst);
+            runtime.emit_log(format!(
+                "[EXP-DIAG] DISCONNECTED reason={:?} loggedIn={}",
+                disc.reason,
+                runtime.logged_in.load(Ordering::Relaxed)
+            ));
             runtime.emit_json(
                 "CONNECTION_STATE",
                 json!({
@@ -134,6 +156,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             runtime.connected.store(false, Ordering::SeqCst);
             runtime.logged_in.store(false, Ordering::SeqCst);
             runtime.terminal_stop.store(true, Ordering::SeqCst);
+            runtime.emit_log(format!("[EXP-DIAG] LOGGED_OUT reason={:?}", out.reason));
             runtime.emit_json(
                 "CONNECTION_STATE",
                 json!({
@@ -145,6 +168,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
         }
         Event::StreamReplaced(_) => {
             runtime.connected.store(false, Ordering::SeqCst);
+            runtime.emit_log("[EXP-DIAG] STREAM_REPLACED");
             runtime.emit_json(
                 "CONNECTION_STATE",
                 json!({
@@ -158,7 +182,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             runtime.terminal_stop.store(true, Ordering::SeqCst);
             let expire_secs = ban.expire.as_secs();
             runtime.emit_log(format!(
-                "WhatsApp TemporaryBan ({}, expire={}s): {}",
+                "[EXP-DIAG] TEMPORARY_BAN code={} expireSecs={} msg={}",
                 ban.code,
                 expire_secs,
                 ban.message.as_deref().unwrap_or("")
@@ -176,7 +200,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
         Event::ClientOutdated(_) => {
             runtime.connected.store(false, Ordering::SeqCst);
             runtime.terminal_stop.store(true, Ordering::SeqCst);
-            runtime.emit_log("WhatsApp returned 405 ClientOutdated — update whatsapp-rust");
+            runtime.emit_log("[EXP-DIAG] CLIENT_OUTDATED code=405 — bump Android appVersion");
             runtime.emit_json(
                 "CONNECTION_STATE",
                 json!({
@@ -194,6 +218,12 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             if !cf.reason.should_reconnect() {
                 runtime.terminal_stop.store(true, Ordering::SeqCst);
             }
+            runtime.emit_log(format!(
+                "[EXP-DIAG] CONNECT_FAILURE reason={:?} shouldReconnect={} msg={}",
+                cf.reason,
+                cf.reason.should_reconnect(),
+                cf.message.as_deref().unwrap_or("")
+            ));
             let st = if cf.reason.is_logged_out() {
                 "LOGGED_OUT"
             } else {
@@ -211,6 +241,11 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             );
         }
         Event::StreamError(se) => {
+            runtime.emit_log(format!(
+                "[EXP-DIAG] STREAM_ERROR code={} tag={}",
+                se.code,
+                se.raw.as_ref().map(|n| &*n.tag).unwrap_or("")
+            ));
             if se.code == "429" || se.code == "503" {
                 let wait_secs = if se.code == "429" { 180 } else { 60 };
                 runtime
@@ -218,8 +253,8 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
                     .store(now_secs() + wait_secs, Ordering::SeqCst);
                 runtime.connected.store(false, Ordering::SeqCst);
                 runtime.emit_log(format!(
-                    "WhatsApp stream error code={} — backing off {}s",
-                    se.code, wait_secs
+                    "[EXP-DIAG] RATE_LIMITED code={} backoffSecs={wait_secs}",
+                    se.code
                 ));
                 runtime.emit_json(
                     "CONNECTION_STATE",
@@ -233,7 +268,15 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             }
         }
         Event::Messages(batch) => {
+            use whatsapp_rust::wacore::proto_helpers::MessageExt;
             for inbound in batch.iter() {
+                if inbound.message.is_view_once() {
+                    runtime.emit_log(format!(
+                        "[EXP-DIAG] VIEW_ONCE_RECEIVED fromMe={} isGroup={}",
+                        inbound.info.source.is_from_me,
+                        inbound.info.source.chat.is_group()
+                    ));
+                }
                 let _ = normalize_message(&runtime, &inbound.info, &inbound.message, false).await;
             }
         }
@@ -599,6 +642,11 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             let (sender_jid, alt_sender_jid) =
                 resolve_dm_chat_pair_local(&runtime, &raw_sender, &[&sender_hint]).await;
             if und.unavailable_type == UnavailableType::ViewOnce {
+                runtime.emit_log(format!(
+                    "[EXP-DIAG] VIEW_ONCE_STRIPPED isGroup={} fromMe={}",
+                    und.info.source.chat.is_group(),
+                    und.info.source.is_from_me
+                ));
                 runtime.emit_json(
                     "VIEW_ONCE_STRIPPED",
                     json!({

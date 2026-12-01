@@ -510,7 +510,30 @@ fun LinkDeviceScreen(
             }
 
             Spacer(modifier = Modifier.weight(1f, fill = true))
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(100))
+                    .background(colors.elevatedBar)
+                    .border(1.dp, colors.divider, RoundedCornerShape(100))
+                    .clickable {
+                        val intent = com.wa.beastclient.core.logging.AppLogManager.buildShareLogsIntent(context)
+                        if (intent != null) {
+                            context.startActivity(android.content.Intent.createChooser(intent, "Share Wupp Exp Diagnostics"))
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = "Share Exp Diagnostics",
+                    color = colors.accentGreen,
+                    fontSize = WuppTextSize.BodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,

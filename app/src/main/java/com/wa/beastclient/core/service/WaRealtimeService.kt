@@ -915,6 +915,7 @@ class WaRealtimeService : Service() {
                             } else {
                                 Log.i("WaBridgeRs", "[$mod] $msg")
                             }
+                            com.wa.beastclient.core.logging.AppLogManager.log(lvl, "Bridge/$mod", msg)
                         }
                         return@NativeBridgeCallback
                     }
