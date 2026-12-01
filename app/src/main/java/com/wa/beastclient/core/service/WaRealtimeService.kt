@@ -960,14 +960,38 @@ class WaRealtimeService : Service() {
     }
 
     private fun ensureAndroidCompanionConfig(dataRoot: File) {
+        val currentVersion = listOf(2, 26, 47, 72)
         val cfgFile = File(dataRoot, "android_companion_mode.json")
-        if (cfgFile.exists() && cfgFile.length() > 0L) return
+        if (cfgFile.exists() && cfgFile.length() > 0L) {
+            runCatching {
+                val existing = JSONObject(cfgFile.readText())
+                val arr = existing.optJSONArray("appVersion")
+                val saved = if (arr != null && arr.length() == 4) {
+                    (0 until 4).map { arr.optInt(it, 0) }
+                } else {
+                    emptyList()
+                }
+                val isOlder = saved.size != 4 || saved.zip(currentVersion).firstOrNull { (a, b) -> a != b }?.let { (a, b) -> a < b } == true
+                if (isOlder) {
+                    existing.put("appVersion", org.json.JSONArray(currentVersion))
+                    cfgFile.writeText(existing.toString(2))
+                    com.wa.beastclient.core.logging.AppLogManager.log(
+                        "INFO",
+                        "ExpAndroid",
+                        "Upgraded android_companion_mode.json appVersion from $saved to $currentVersion"
+                    )
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to refresh android_companion_mode.json: ${err.message}")
+            }
+            return
+        }
         val locale = java.util.Locale.getDefault()
         val lang = locale.language.takeIf { it.length == 2 } ?: "en"
         val country = locale.country.takeIf { it.length == 2 } ?: "US"
         val json = JSONObject().apply {
             put("enabled", true)
-            put("appVersion", org.json.JSONArray(listOf(2, 26, 10, 75)))
+            put("appVersion", org.json.JSONArray(currentVersion))
             put("osVersion", Build.VERSION.RELEASE?.takeIf { it.isNotBlank() } ?: "14")
             put("osBuildNumber", Build.ID?.takeIf { it.isNotBlank() } ?: "UP1A.231005.007")
             put("manufacturer", Build.MANUFACTURER?.takeIf { it.isNotBlank() } ?: "Google")
