@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -512,24 +513,101 @@ fun LinkDeviceScreen(
             Spacer(modifier = Modifier.weight(1f, fill = true))
             Spacer(modifier = Modifier.height(14.dp))
 
+            var showExpDiagDialog by remember { mutableStateOf(false) }
+            var expDiagText by remember { mutableStateOf("") }
+
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(100))
                     .background(colors.elevatedBar)
                     .border(1.dp, colors.divider, RoundedCornerShape(100))
                     .clickable {
-                        val intent = com.wa.beastclient.core.logging.AppLogManager.buildShareLogsIntent(context)
-                        if (intent != null) {
-                            context.startActivity(android.content.Intent.createChooser(intent, "Share Wupp Exp Diagnostics"))
-                        }
+                        expDiagText = com.wa.beastclient.core.logging.AppLogManager.readLogPreview(context, maxLines = 150)
+                        showExpDiagDialog = true
                     }
                     .padding(horizontal = 14.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = "Share Exp Diagnostics",
+                    text = "Exp Diagnostics",
                     color = colors.accentGreen,
                     fontSize = WuppTextSize.BodySmall,
                     fontWeight = FontWeight.Medium
+                )
+            }
+
+            if (showExpDiagDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showExpDiagDialog = false },
+                    containerColor = colors.elevatedBar,
+                    title = {
+                        Text(
+                            text = "Wupp Exp Diagnostics",
+                            color = colors.textPrimary,
+                            fontSize = WuppTextSize.Title,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState())
+                                .clip(RoundedCornerShape(WuppRadius.Medium))
+                                .background(colors.appSurface)
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = expDiagText.ifBlank { "No logs yet." },
+                                color = colors.textPrimary,
+                                fontFamily = mono,
+                                fontSize = WuppTextSize.Label,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    expDiagText = com.wa.beastclient.core.logging.AppLogManager.readLogPreview(context, maxLines = 150)
+                                }
+                            ) {
+                                Text("Refresh", color = colors.textSecondary)
+                            }
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    val full = com.wa.beastclient.core.logging.AppLogManager.buildCombinedReportText(context, maxSessionLines = 400)
+                                    clipboard.setText(AnnotatedString(full))
+                                    Toast.makeText(context, "Diagnostics copied to clipboard", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text("Copy", color = colors.accentGreen, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    com.wa.beastclient.core.logging.AppLogManager.saveLogsToDownloads(context)
+                                        .onSuccess { path ->
+                                            Toast.makeText(context, "Saved: $path", Toast.LENGTH_LONG).show()
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                            ) {
+                                Text("Save", color = colors.textSecondary)
+                            }
+                            androidx.compose.material3.TextButton(
+                                onClick = { showExpDiagDialog = false }
+                            ) {
+                                Text("Close", color = colors.textSecondary)
+                            }
+                        }
+                    }
                 )
             }
 
