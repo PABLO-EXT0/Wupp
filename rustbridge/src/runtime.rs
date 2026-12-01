@@ -49,6 +49,7 @@ pub struct BridgeRuntime {
     pub contact_sync_active: AtomicBool,
     pub last_sync_unix: AtomicI64,
     pub last_verify_unix: AtomicI64,
+    pub android_media_ua: RwLock<Option<String>>,
 
     pub voip: Arc<VoipRegistry>,
 }
@@ -103,6 +104,7 @@ impl BridgeRuntime {
             contact_sync_active: AtomicBool::new(false),
             last_sync_unix: AtomicI64::new(0),
             last_verify_unix: AtomicI64::new(0),
+            android_media_ua: RwLock::new(None),
             voip: Arc::new(VoipRegistry::new()),
         });
 

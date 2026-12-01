@@ -1018,6 +1018,7 @@ fn spawn_call_monitor(runtime: Arc<BridgeRuntime>, call: Arc<ActiveCall>) {
     let call_clone = Arc::clone(&call);
 
     runtime.rt.spawn(async move {
+        let started_at = Instant::now();
         let ended_fut = call_clone.handle.wait_ended();
         tokio::pin!(ended_fut);
         let mut ended_already = false;
@@ -1110,6 +1111,23 @@ fn spawn_call_monitor(runtime: Arc<BridgeRuntime>, call: Arc<ActiveCall>) {
         if !ended_already {
             ended_fut.await;
         }
+        let stats = call_clone.handle.media_stats();
+        let media_connected = call_clone.handle.media_connected();
+        let dur_sec = started_at.elapsed().as_secs();
+        log::info!(
+            "[EXP-DIAG] CALL_STATS dir={} video={} group={} dur={}s mediaConnected={} rtpRx={} decoded={} delivered={} concealed={} srtpFail={} sframeFail={}",
+            if call_clone.is_outgoing { "out" } else { "in" },
+            call_clone.is_video.load(Ordering::Relaxed),
+            call_clone.is_group.load(Ordering::Relaxed),
+            dur_sec,
+            media_connected,
+            stats.rtp_received,
+            stats.audio_frames_decoded,
+            stats.audio_frames_delivered,
+            stats.audio_frames_concealed,
+            stats.srtp_unprotect_failed,
+            stats.sframe_decrypt_failed,
+        );
         call_clone.ended.store(true, Ordering::SeqCst);
         rt_clone
             .voip

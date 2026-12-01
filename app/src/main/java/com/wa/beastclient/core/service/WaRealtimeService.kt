@@ -680,6 +680,15 @@ class WaRealtimeService : Service() {
         initializeGoBridge()
     }
 
+    internal fun reinitBridgeForConfigChange() {
+        serviceScope.launch {
+            terminalSyncHalted = false
+            rateLimitedUntilElapsedMs = 0L
+            runCatching { Whatsbridge.disconnectClient() }
+            initializeGoBridge()
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_RECONNECT -> serviceScope.launch {
@@ -960,7 +969,7 @@ class WaRealtimeService : Service() {
     }
 
     private fun ensureAndroidCompanionConfig(dataRoot: File) {
-        val currentVersion = listOf(2, 26, 47, 72)
+        val currentVersion = DEFAULT_ANDROID_COMPANION_VERSION
         val cfgFile = File(dataRoot, "android_companion_mode.json")
         if (cfgFile.exists() && cfgFile.length() > 0L) {
             runCatching {
@@ -971,15 +980,27 @@ class WaRealtimeService : Service() {
                 } else {
                     emptyList()
                 }
+                val isManual = existing.optBoolean("manualVersionOverride", false)
                 val isOlder = saved.size != 4 || saved.zip(currentVersion).firstOrNull { (a, b) -> a != b }?.let { (a, b) -> a < b } == true
-                if (isOlder) {
+                val liveOs = Build.VERSION.RELEASE?.takeIf { it.isNotBlank() } ?: "14"
+                val liveBuild = Build.ID?.takeIf { it.isNotBlank() } ?: "UP1A.231005.007"
+                var dirty = false
+                if (!isManual && isOlder) {
                     existing.put("appVersion", org.json.JSONArray(currentVersion))
-                    cfgFile.writeText(existing.toString(2))
+                    dirty = true
                     com.wa.beastclient.core.logging.AppLogManager.log(
                         "INFO",
                         "ExpAndroid",
                         "Upgraded android_companion_mode.json appVersion from $saved to $currentVersion"
                     )
+                }
+                if (existing.optString("osVersion") != liveOs || existing.optString("osBuildNumber") != liveBuild) {
+                    existing.put("osVersion", liveOs)
+                    existing.put("osBuildNumber", liveBuild)
+                    dirty = true
+                }
+                if (dirty) {
+                    cfgFile.writeText(existing.toString(2))
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Failed to refresh android_companion_mode.json: ${err.message}")
@@ -3217,6 +3238,64 @@ class WaRealtimeService : Service() {
         const val OFFLINE_OUTBOUND_ERROR = "Wupp is in Offline mode — tap Offline to go Live"
         const val MAX_FORWARD_RECIPIENTS = 5
         const val META_AI_BOT_JID = "13135550002@bot"
+        internal val DEFAULT_ANDROID_COMPANION_VERSION = listOf(2, 26, 47, 72)
+
+        fun readAndroidCompanionVersion(context: Context): String {
+            return runCatching {
+                val cfgFile = File(AccountManager.dataDir(context), "android_companion_mode.json")
+                if (!cfgFile.exists() || cfgFile.length() == 0L) {
+                    return DEFAULT_ANDROID_COMPANION_VERSION.joinToString(".")
+                }
+                val arr = JSONObject(cfgFile.readText()).optJSONArray("appVersion")
+                if (arr != null && arr.length() == 4) {
+                    (0 until 4).joinToString(".") { arr.optInt(it, 0).toString() }
+                } else {
+                    DEFAULT_ANDROID_COMPANION_VERSION.joinToString(".")
+                }
+            }.getOrDefault(DEFAULT_ANDROID_COMPANION_VERSION.joinToString("."))
+        }
+
+        fun updateAndroidCompanionVersionAndReconnect(context: Context, rawVersion: String): Result<String> {
+            return runCatching {
+                val parts = rawVersion.trim().split(".")
+                require(parts.size == 4) { "Use 4 numbers like 2.26.47.72" }
+                val nums = parts.map { token ->
+                    val v = token.toIntOrNull()
+                    require(v != null && v in 0..9999) { "Each version part must be 0..9999" }
+                    v
+                }
+                val dataRoot = AccountManager.dataDir(context)
+                dataRoot.mkdirs()
+                val cfgFile = File(dataRoot, "android_companion_mode.json")
+                val json = if (cfgFile.exists() && cfgFile.length() > 0L) {
+                    runCatching { JSONObject(cfgFile.readText()) }.getOrElse { JSONObject() }
+                } else {
+                    val locale = java.util.Locale.getDefault()
+                    JSONObject().apply {
+                        put("enabled", true)
+                        put("osVersion", Build.VERSION.RELEASE?.takeIf { it.isNotBlank() } ?: "14")
+                        put("osBuildNumber", Build.ID?.takeIf { it.isNotBlank() } ?: "UP1A.231005.007")
+                        put("manufacturer", Build.MANUFACTURER?.takeIf { it.isNotBlank() } ?: "Google")
+                        put("device", Build.MODEL?.takeIf { it.isNotBlank() } ?: "Pixel 8")
+                        put("phoneId", java.util.UUID.randomUUID().toString())
+                        put("localeLanguage", locale.language.takeIf { it.length == 2 } ?: "en")
+                        put("localeCountry", locale.country.takeIf { it.length == 2 } ?: "US")
+                    }
+                }
+                json.put("enabled", true)
+                json.put("appVersion", org.json.JSONArray(nums))
+                json.put("manualVersionOverride", true)
+                cfgFile.writeText(json.toString(2))
+                val formatted = nums.joinToString(".")
+                com.wa.beastclient.core.logging.AppLogManager.log(
+                    "INFO",
+                    "ExpAndroid",
+                    "[EXP-DIAG] Manual Android version override -> $formatted (reconnecting)"
+                )
+                instance?.reinitBridgeForConfigChange()
+                formatted
+            }
+        }
 
         internal fun canonicalMetaAiJid(rawJid: String): String {
             val clean = rawJid.trim().substringBefore(":")

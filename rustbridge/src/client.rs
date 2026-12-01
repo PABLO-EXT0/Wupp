@@ -138,10 +138,15 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
     let is_logged_in = snap.pn.is_some() || snap.lid.is_some();
     let device_slot = snap.pn.as_ref().map(|j| j.device).unwrap_or(0);
     if let Some(ref cfg) = android_companion {
+        let media_ua = cfg.media_user_agent();
+        *runtime
+            .android_media_ua
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(media_ua.clone());
         let (p, s, t, q) = cfg.app_version;
         let phone_id_prefix: String = cfg.phone_id.chars().take(8).collect();
         runtime.emit_log(format!(
-            "[EXP-DIAG] INIT mode=ANDROID_COMPANION_TCP host={}:{}|{} version={p}.{s}.{t}.{q} os=Android/{} build={} device={}/{} phoneId={phone_id_prefix}... mediaUA={} loggedIn={is_logged_in} deviceSlot={device_slot}",
+            "[EXP-DIAG] INIT mode=ANDROID_COMPANION_TCP host={}:{}|{} version={p}.{s}.{t}.{q} os=Android/{} build={} device={}/{} phoneId={phone_id_prefix}... mediaUA={media_ua} loggedIn={is_logged_in} deviceSlot={device_slot}",
             cfg.tcp_host,
             cfg.tcp_port_primary,
             cfg.tcp_port_fallback,
@@ -149,9 +154,12 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
             cfg.os_build_number,
             cfg.manufacturer,
             cfg.device,
-            cfg.media_user_agent(),
         ));
     } else {
+        *runtime
+            .android_media_ua
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let mut profile = ClientProfile::web();
         profile.os_version = "10.0.0".to_string();
         client.set_client_profile(profile).await;
@@ -276,6 +284,10 @@ pub async fn shutdown_client(runtime: &BridgeRuntime) {
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
+    *runtime
+        .android_media_ua
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 pub async fn reset_socket(runtime: &BridgeRuntime) {
@@ -338,6 +350,17 @@ pub fn get_own_jid(runtime: &BridgeRuntime) -> String {
 }
 
 pub async fn pair_with_phone_number(runtime: &BridgeRuntime, phone: &str) -> Result<String, String> {
+    if runtime
+        .android_media_ua
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+    {
+        return Err(
+            "Phone-number pairing uses Web Chrome headers and is disabled in Android Native Companion mode. Link via QR code instead."
+                .to_string(),
+        );
+    }
     runtime.terminal_stop.store(false, Ordering::SeqCst);
     runtime.rate_limit_until_unix.store(0, Ordering::SeqCst);
     let client = runtime

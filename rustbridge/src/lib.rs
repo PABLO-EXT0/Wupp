@@ -21,6 +21,34 @@ struct DualBridgeLogger {
     android: android_logger::AndroidLogger,
 }
 
+fn redact_long_digits(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut run = String::new();
+    for ch in input.chars() {
+        if ch.is_ascii_digit() {
+            run.push(ch);
+        } else {
+            if run.len() >= 8 {
+                out.push_str("<redacted:");
+                out.push_str(&run.len().to_string());
+                out.push_str("d>");
+            } else {
+                out.push_str(&run);
+            }
+            run.clear();
+            out.push(ch);
+        }
+    }
+    if run.len() >= 8 {
+        out.push_str("<redacted:");
+        out.push_str(&run.len().to_string());
+        out.push_str("d>");
+    } else {
+        out.push_str(&run);
+    }
+    out
+}
+
 impl log::Log for DualBridgeLogger {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
         metadata.level() <= log::Level::Info
@@ -50,7 +78,9 @@ impl log::Log for DualBridgeLogger {
             }
             flag.set(true);
             if let Some(rt) = crate::runtime::BridgeRuntime::get() {
-                rt.emit_log(format!("[SDK/{level}/{target}] {}", record.args()));
+                let raw = format!("{}", record.args());
+                let safe = redact_long_digits(&raw);
+                rt.emit_log(format!("[SDK/{level}/{target}] {safe}"));
             }
             flag.set(false);
         });

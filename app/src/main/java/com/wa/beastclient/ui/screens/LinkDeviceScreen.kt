@@ -515,6 +515,7 @@ fun LinkDeviceScreen(
 
             var showExpDiagDialog by remember { mutableStateOf(false) }
             var expDiagText by remember { mutableStateOf("") }
+            var expVersionInput by remember { mutableStateOf("") }
 
             Box(
                 modifier = Modifier
@@ -523,6 +524,7 @@ fun LinkDeviceScreen(
                     .border(1.dp, colors.divider, RoundedCornerShape(100))
                     .clickable {
                         expDiagText = com.wa.beastclient.core.logging.AppLogManager.readLogPreview(context, maxLines = 150)
+                        expVersionInput = com.wa.beastclient.core.service.WaRealtimeService.readAndroidCompanionVersion(context)
                         showExpDiagDialog = true
                     }
                     .padding(horizontal = 14.dp, vertical = 7.dp)
@@ -549,21 +551,72 @@ fun LinkDeviceScreen(
                     },
                     text = {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 360.dp)
-                                .verticalScroll(rememberScrollState())
-                                .clip(RoundedCornerShape(WuppRadius.Medium))
-                                .background(colors.appSurface)
-                                .padding(10.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = expDiagText.ifBlank { "No logs yet." },
-                                color = colors.textPrimary,
-                                fontFamily = mono,
-                                fontSize = WuppTextSize.Label,
-                                lineHeight = 15.sp
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = expVersionInput,
+                                    onValueChange = { expVersionInput = it },
+                                    singleLine = true,
+                                    label = {
+                                        Text(
+                                            text = "Android version",
+                                            fontSize = WuppTextSize.Caption
+                                        )
+                                    },
+                                    placeholder = { Text("2.26.47.72", fontSize = WuppTextSize.BodySmall) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = colors.textPrimary,
+                                        unfocusedTextColor = colors.textPrimary,
+                                        focusedBorderColor = colors.accentGreen,
+                                        unfocusedBorderColor = colors.divider,
+                                        focusedLabelColor = colors.accentGreen,
+                                        unfocusedLabelColor = colors.textSecondary
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        com.wa.beastclient.core.service.WaRealtimeService
+                                            .updateAndroidCompanionVersionAndReconnect(context, expVersionInput)
+                                            .onSuccess { ver ->
+                                                expVersionInput = ver
+                                                Toast.makeText(context, "Version set to $ver — reconnecting", Toast.LENGTH_SHORT).show()
+                                                expDiagText = com.wa.beastclient.core.logging.AppLogManager.readLogPreview(context, maxLines = 150)
+                                            }
+                                            .onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Invalid version", Toast.LENGTH_SHORT).show()
+                                            }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentGreen),
+                                    shape = RoundedCornerShape(WuppRadius.Medium)
+                                ) {
+                                    Text("Apply", fontSize = WuppTextSize.BodySmall, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 300.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .clip(RoundedCornerShape(WuppRadius.Medium))
+                                    .background(colors.appSurface)
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = expDiagText.ifBlank { "No logs yet." },
+                                    color = colors.textPrimary,
+                                    fontFamily = mono,
+                                    fontSize = WuppTextSize.Label,
+                                    lineHeight = 15.sp
+                                )
+                            }
                         }
                     },
                     confirmButton = {

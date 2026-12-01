@@ -52,19 +52,31 @@ pub async fn download_cdn_bytes(http: &UreqHttpClient, url_or_path: &str) -> Res
         ]
     };
 
+    let android_ua = BridgeRuntime::get().and_then(|rt| {
+        rt.android_media_ua
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    });
     let mut last_err = String::from("CDN download failed");
     for url in candidates {
-        let req = HttpRequest::get(&url)
-            .with_header(
-                "User-Agent",
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            )
-            .with_header(
-                "Accept",
-                "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-            )
-            .with_header("Origin", "https://web.whatsapp.com")
-            .with_header("Referer", "https://web.whatsapp.com/");
+        let req = if let Some(ref ua) = android_ua {
+            HttpRequest::get(&url)
+                .with_header("User-Agent", ua)
+                .with_header("Accept", "*/*")
+        } else {
+            HttpRequest::get(&url)
+                .with_header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                )
+                .with_header(
+                    "Accept",
+                    "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                )
+                .with_header("Origin", "https://web.whatsapp.com")
+                .with_header("Referer", "https://web.whatsapp.com/")
+        };
         match http.execute(req).await {
             Ok(resp) if resp.status_code < 400 && !resp.body.is_empty() => {
                 return Ok(resp.body);
