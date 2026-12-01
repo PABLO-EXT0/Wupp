@@ -94,6 +94,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".exp"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

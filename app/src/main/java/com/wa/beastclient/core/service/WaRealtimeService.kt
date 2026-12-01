@@ -927,6 +927,7 @@ class WaRealtimeService : Service() {
                     target.trySend(eventType to payloadJson)
                 }
                 val dataRoot = AccountManager.dataDir(applicationContext)
+                ensureAndroidCompanionConfig(dataRoot)
                 Whatsbridge.initClient(dataRoot.absolutePath, callback)
                 Whatsbridge.setGhostPresence(StealthMatrixManager.config.value.ghostPresence)
                 syncAutoDownloadPolicy(applicationContext)
@@ -954,6 +955,31 @@ class WaRealtimeService : Service() {
                     lastError = err.message
                 )
             }
+        }
+    }
+
+    private fun ensureAndroidCompanionConfig(dataRoot: File) {
+        val cfgFile = File(dataRoot, "android_companion_mode.json")
+        if (cfgFile.exists() && cfgFile.length() > 0L) return
+        val locale = java.util.Locale.getDefault()
+        val lang = locale.language.takeIf { it.length == 2 } ?: "en"
+        val country = locale.country.takeIf { it.length == 2 } ?: "US"
+        val json = JSONObject().apply {
+            put("enabled", true)
+            put("appVersion", org.json.JSONArray(listOf(2, 26, 10, 75)))
+            put("osVersion", Build.VERSION.RELEASE?.takeIf { it.isNotBlank() } ?: "14")
+            put("osBuildNumber", Build.ID?.takeIf { it.isNotBlank() } ?: "UP1A.231005.007")
+            put("manufacturer", Build.MANUFACTURER?.takeIf { it.isNotBlank() } ?: "Google")
+            put("device", Build.MODEL?.takeIf { it.isNotBlank() } ?: "Pixel 8")
+            put("phoneId", java.util.UUID.randomUUID().toString())
+            put("localeLanguage", lang)
+            put("localeCountry", country)
+        }
+        runCatching {
+            dataRoot.mkdirs()
+            cfgFile.writeText(json.toString(2))
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to write android_companion_mode.json: ${err.message}")
         }
     }
 
