@@ -1385,91 +1385,27 @@ fun ChatScreen(
         }
     }
 
-    var pendingCameraCaptureUri by remember { mutableStateOf<Uri?>(null) }
-    val takeCameraPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { saved ->
-        val capUri = pendingCameraCaptureUri
-        pendingCameraCaptureUri = null
-        if (saved && capUri != null) {
-            handlePickedAttachment(capUri, "image/jpeg")
-        }
-    }
-
-    fun launchCameraPhotoCapture() {
-        runCatching {
-            val captureDir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
-            val photoFile = File(captureDir, "wupp_cam_${System.currentTimeMillis()}.jpg")
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
-            pendingCameraCaptureUri = uri
+    // Camera (#294): tap for a photo, hold the camera button or tile for a video. Wupp's own camera
+    // opens unless it's turned off in Settings. Results go to the usual preview (editor, caption, HD).
+    val chatCamera = com.wa.beastclient.ui.camera.rememberWuppCameraLauncher(allowVideo = true, maxPickItems = 10) { media ->
+        if (media.size == 1) {
+            handlePickedAttachment(media.first().uri, media.first().mimeType)
+        } else if (media.isNotEmpty()) {
             showAttachTray = false
-            AppLockManager.suspendNextBackgroundLock()
-            takeCameraPhotoLauncher.launch(uri)
-        }.onFailure {
-            pendingCameraCaptureUri = null
-            Toast.makeText(context, appString(R.string.chat_unable_to_open_camera_on_this), Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    // Video from the camera (#294): hold the camera button, or the Camera tile, to record.
-    var pendingCameraVideoFile by remember { mutableStateOf<File?>(null) }
-    var pendingCameraVideoUri by remember { mutableStateOf<Uri?>(null) }
-    val captureCameraVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo()
-    ) { saved ->
-        val capUri = pendingCameraVideoUri
-        val capFile = pendingCameraVideoFile
-        pendingCameraVideoUri = null
-        pendingCameraVideoFile = null
-        // Some camera apps save the clip but report "cancelled", so trust a non-empty file too.
-        val hasClip = saved || (capFile != null && capFile.exists() && capFile.length() > 0L)
-        if (hasClip && capUri != null) {
-            handlePickedAttachment(capUri, "video/mp4")
-        } else {
-            runCatching { capFile?.delete() }
-        }
-    }
-
-    fun launchCameraVideoCapture() {
-        runCatching {
-            val captureDir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
-            val videoFile = File(captureDir, "wupp_cam_${System.currentTimeMillis()}.mp4")
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", videoFile)
-            pendingCameraVideoFile = videoFile
-            pendingCameraVideoUri = uri
-            showAttachTray = false
-            AppLockManager.suspendNextBackgroundLock()
-            captureCameraVideoLauncher.launch(uri)
-        }.onFailure {
-            pendingCameraVideoFile = null
-            pendingCameraVideoUri = null
-            Toast.makeText(context, appString(R.string.chat_unable_to_open_camera_on_this), Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    var cameraWantsVideo by remember { mutableStateOf(false) }
-    val cameraCapturePermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            if (cameraWantsVideo) launchCameraVideoCapture() else launchCameraPhotoCapture()
-        } else {
-            Toast.makeText(context, appString(R.string.chat_camera_permission_required_to_take_photos), Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val batch = viewModel.stageMultipleMediaForPreview(media.map { it.uri }, "image/jpeg")
+                if (batch.isNotEmpty()) {
+                    pendingOutboundPreviews = batch
+                }
+            }
         }
     }
 
     fun openCameraOrRequestPermission(video: Boolean = false) {
-        if (!video) maybeShowHoldForVideoHint(context)
-        val hasCam = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasCam) {
-            if (video) launchCameraVideoCapture() else launchCameraPhotoCapture()
-        } else {
-            cameraWantsVideo = video
-            cameraCapturePermLauncher.launch(Manifest.permission.CAMERA)
-        }
+        showAttachTray = false
+        // Only the phone's camera app needs the "hold for video" tip; Wupp's camera shows its own.
+        if (!video && !StealthMatrixManager.config.value.useInAppCamera) maybeShowHoldForVideoHint(context)
+        chatCamera.open(startWithVideo = video)
     }
 
     var showInAppContactPicker by remember { mutableStateOf(false) }
@@ -5808,6 +5744,8 @@ fun ChatScreen(
             onDismiss = { pdfViewerTarget = null }
         )
     }
+
+    com.wa.beastclient.ui.camera.WuppCameraHost(chatCamera)
 
     if (pendingOutboundPreviews.isNotEmpty()) {
         val recipientLabel = chat?.name?.takeIf { it.isNotBlank() } ?: chatJid.substringBefore("@")

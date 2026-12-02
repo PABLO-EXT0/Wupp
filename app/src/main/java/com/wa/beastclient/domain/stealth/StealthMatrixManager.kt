@@ -205,6 +205,8 @@ data class GlobalStealthConfig(
     val highRefreshRate: Boolean = true,
     val clockFormat: WuppClockFormat = WuppClockFormat.SYSTEM,
     val hideHomeCameraShortcut: Boolean = false,
+    /** Take photos and videos inside Wupp (CameraX). Off = hand off to the phone's camera app. */
+    val useInAppCamera: Boolean = true,
     val offlineMode: Boolean = false,
     val hideStealthStatusBadges: Boolean = false,
     val separateGroupsAndChats: Boolean = false,
@@ -406,6 +408,7 @@ object StealthMatrixManager {
     private const val KEY_HIGH_REFRESH_RATE = "high_refresh_rate"
     private const val KEY_CLOCK_FORMAT = "clock_format_mode"
     private const val KEY_HIDE_HOME_CAMERA = "hide_home_camera_shortcut"
+    private const val KEY_USE_IN_APP_CAMERA = "use_in_app_camera"
     private const val KEY_OFFLINE_MODE = "offline_mode"
     private const val KEY_HIDE_STEALTH_BADGES = "hide_stealth_status_badges"
     private const val KEY_SEPARATE_GROUPS_CHATS = "separate_groups_chats"
@@ -560,6 +563,7 @@ object StealthMatrixManager {
             highRefreshRate = prefs.getBoolean(KEY_HIGH_REFRESH_RATE, true),
             clockFormat = WuppClockFormat.fromStorageKey(prefs.getString(KEY_CLOCK_FORMAT, null)),
             hideHomeCameraShortcut = prefs.getBoolean(KEY_HIDE_HOME_CAMERA, false),
+            useInAppCamera = prefs.getBoolean(KEY_USE_IN_APP_CAMERA, true),
             offlineMode = prefs.getBoolean(KEY_OFFLINE_MODE, false),
             hideStealthStatusBadges = prefs.getBoolean(KEY_HIDE_STEALTH_BADGES, false),
             separateGroupsAndChats = prefs.getBoolean(KEY_SEPARATE_GROUPS_CHATS, false),
@@ -674,6 +678,7 @@ object StealthMatrixManager {
                 .putBoolean(KEY_HIGH_REFRESH_RATE, updated.highRefreshRate)
                 .putString(KEY_CLOCK_FORMAT, updated.clockFormat.storageKey)
                 .putBoolean(KEY_HIDE_HOME_CAMERA, updated.hideHomeCameraShortcut)
+                .putBoolean(KEY_USE_IN_APP_CAMERA, updated.useInAppCamera)
                 .putBoolean(KEY_OFFLINE_MODE, updated.offlineMode)
                 .putBoolean(KEY_HIDE_STEALTH_BADGES, updated.hideStealthStatusBadges)
                 .putBoolean(KEY_SEPARATE_GROUPS_CHATS, updated.separateGroupsAndChats)

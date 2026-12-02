@@ -1982,4 +1982,42 @@
     <string name="chat_load_older_offline">Eski mesajları yüklemek için bağlan</string>
     <string name="chat_load_older_failed">Telefonundan eski mesajlar istenemedi</string>
     <!-- sweep5 end -->
+    <!-- in-app camera -->
+    <string name="camera_close">Kamerayı kapat</string>
+    <string name="camera_flash_off">Flaş kapalı</string>
+    <string name="camera_flash_auto">Flaş otomatik</string>
+    <string name="camera_flash_on">Flaş açık</string>
+    <string name="camera_switch">Kamerayı değiştir</string>
+    <string name="camera_open_gallery">Galeriyi aç</string>
+    <string name="camera_take_photo">Fotoğraf çek</string>
+    <string name="camera_record_video">Video çek</string>
+    <string name="camera_stop_recording">Kaydı durdur</string>
+    <string name="camera_discard_recording">Videoyu sil</string>
+    <string name="camera_mode_photo">Fotoğraf</string>
+    <string name="camera_mode_video">Video</string>
+    <string name="camera_hint_hold_for_video">Video için basılı tutun, fotoğraf için dokunun</string>
+    <string name="camera_hint_tap_to_record">Kaydı başlatmak için dokunun</string>
+    <string name="camera_hint_slide_to_zoom">Yakınlaştırmak için yukarı kaydırın</string>
+    <string name="camera_recording">Kaydediliyor</string>
+    <string name="camera_recent_allow">Son fotoğrafları göster</string>
+    <string name="camera_send_selected">Seçilenleri gönder</string>
+    <string name="camera_zoom">Yakınlaştırma %1$s</string>
+    <string name="camera_error_start">Kamera başlatılamadı.</string>
+    <string name="camera_error_in_use">Kamera başka bir uygulama ya da arama tarafından kullanılıyor.</string>
+    <string name="camera_error_disabled">Bu telefonda kamera kapalı.</string>
+    <string name="camera_error_no_camera">Wupp bu telefonda kamera bulamıyor.</string>
+    <string name="camera_retry">Tekrar dene</string>
+    <string name="camera_use_phone_camera">Telefonun kamera uygulamasını kullan</string>
+    <string name="camera_photo_failed">Fotoğraf çekilemedi. Tekrar deneyin.</string>
+    <string name="camera_video_failed">Video kaydedilemedi. Tekrar deneyin.</string>
+    <string name="camera_video_too_short">Video çekmek için biraz daha uzun basılı tutun.</string>
+    <string name="camera_mic_needed">Sesli video çekmek için mikrofona izin verin.</string>
+    <string name="camera_recording_muted">Ses olmadan kaydediliyor. Eklemek için Ayarlar\'dan mikrofona izin verin.</string>
+    <string name="settings_in_app_camera_title">Uygulama içi kamera</string>
+    <string name="settings_in_app_camera_subtitle">Fotoğraf ve videoları doğrudan Wupp içinde çekin. Telefonunuzun kamera uygulamasını kullanmak için kapatın.</string>
+    <plurals name="camera_selected_count">
+        <item quantity="one">%1$d seçildi</item>
+        <item quantity="other">%1$d seçildi</item>
+    </plurals>
+    <!-- in-app camera end -->
 </resources>

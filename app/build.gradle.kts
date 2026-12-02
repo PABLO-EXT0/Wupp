@@ -199,6 +199,14 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-ui-compose:1.11.1")
     implementation("androidx.media3:media3-ui-compose-material3:1.11.1")
+
+    // In-app camera (photo + video). Apache 2.0, from AndroidX.
+    implementation("androidx.camera:camera-core:1.7.0")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-video:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
+
     implementation("me.saket.telephoto:zoomable-image-coil3:0.19.0")
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
 

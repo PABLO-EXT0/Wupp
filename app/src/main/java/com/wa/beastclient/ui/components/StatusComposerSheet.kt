@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
@@ -121,6 +122,15 @@ fun StatusComposerSheet(
             pickedMimeType = context.contentResolver.getType(uri)
         }
     }
+
+    // Shoot the status with the camera instead of picking it from the gallery.
+    val statusCamera = com.wa.beastclient.ui.camera.rememberWuppCameraLauncher(maxPickItems = 1) { media ->
+        media.firstOrNull()?.let {
+            pickedMediaUri = it.uri
+            pickedMimeType = it.mimeType
+        }
+    }
+    com.wa.beastclient.ui.camera.WuppCameraHost(statusCamera)
 
     LaunchedEffect(pickedMediaUri, pickedMimeType) {
         val uri = pickedMediaUri
@@ -325,6 +335,27 @@ fun StatusComposerSheet(
                             )
                         }
                     }
+                }
+
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { statusCamera.open() },
+                    enabled = !isSharing,
+                    shape = RoundedCornerShape(WuppRadius.Large),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2B3840)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoCamera,
+                        contentDescription = null,
+                        tint = Color(0xFF2BC46D),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.chat_camera),
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
                 if (pickedMediaUri != null) {

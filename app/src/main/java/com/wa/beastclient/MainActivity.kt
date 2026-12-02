@@ -610,9 +610,14 @@ open class MainActivity : FragmentActivity() {
                                         },
                                         pendingShortcutAction = requestedShortcutAction.takeIf { !isAppLocked },
                                         onShortcutActionConsumed = { pendingShortcutAction.value = null },
-                                        onCameraCaptured = { uri ->
-                                            // Photo first, then the usual "send to" picker (#297, #384).
-                                            pendingShareData.value = IncomingShareData(uris = listOf(uri), mimeType = "image/jpeg")
+                                        onCameraCaptured = { media ->
+                                            // Photo or video first, then the usual "send to" picker (#297, #384).
+                                            if (media.isNotEmpty()) {
+                                                pendingShareData.value = IncomingShareData(
+                                                    uris = media.map { it.uri },
+                                                    mimeType = media.first().mimeType
+                                                )
+                                            }
                                         }
                                     )
                                 }

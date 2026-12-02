@@ -1983,4 +1983,43 @@
     <string name="chat_load_older_offline">Connectez-vous pour charger les anciens messages</string>
     <string name="chat_load_older_failed">Impossible de demander les anciens messages au téléphone</string>
     <!-- sweep5 end -->
+    <!-- in-app camera -->
+    <string name="camera_close">Fermer l’appareil photo</string>
+    <string name="camera_flash_off">Flash désactivé</string>
+    <string name="camera_flash_auto">Flash auto</string>
+    <string name="camera_flash_on">Flash activé</string>
+    <string name="camera_switch">Changer de caméra</string>
+    <string name="camera_open_gallery">Ouvrir la galerie</string>
+    <string name="camera_take_photo">Prendre une photo</string>
+    <string name="camera_record_video">Filmer une vidéo</string>
+    <string name="camera_stop_recording">Arrêter l’enregistrement</string>
+    <string name="camera_discard_recording">Supprimer la vidéo</string>
+    <string name="camera_mode_photo">Photo</string>
+    <string name="camera_mode_video">Vidéo</string>
+    <string name="camera_hint_hold_for_video">Maintenez pour filmer, touchez pour une photo</string>
+    <string name="camera_hint_tap_to_record">Touchez pour lancer l’enregistrement</string>
+    <string name="camera_hint_slide_to_zoom">Glissez vers le haut pour zoomer</string>
+    <string name="camera_recording">Enregistrement</string>
+    <string name="camera_recent_allow">Afficher les photos récentes</string>
+    <string name="camera_send_selected">Envoyer la sélection</string>
+    <string name="camera_zoom">Zoom %1$s</string>
+    <string name="camera_error_start">Impossible de démarrer l’appareil photo.</string>
+    <string name="camera_error_in_use">La caméra est utilisée par une autre appli ou un appel.</string>
+    <string name="camera_error_disabled">La caméra est désactivée sur ce téléphone.</string>
+    <string name="camera_error_no_camera">Wupp ne trouve aucune caméra sur ce téléphone.</string>
+    <string name="camera_retry">Réessayer</string>
+    <string name="camera_use_phone_camera">Utiliser l’appli photo du téléphone</string>
+    <string name="camera_photo_failed">Impossible de prendre la photo. Réessayez.</string>
+    <string name="camera_video_failed">Impossible d’enregistrer la vidéo. Réessayez.</string>
+    <string name="camera_video_too_short">Maintenez un peu plus longtemps pour filmer.</string>
+    <string name="camera_mic_needed">Autorisez le micro pour filmer avec le son.</string>
+    <string name="camera_recording_muted">Enregistrement sans son. Autorisez le micro dans les paramètres pour l’ajouter.</string>
+    <string name="settings_in_app_camera_title">Appareil photo intégré</string>
+    <string name="settings_in_app_camera_subtitle">Prenez photos et vidéos directement dans Wupp. Désactivez pour utiliser l’appli photo du téléphone.</string>
+    <plurals name="camera_selected_count">
+        <item quantity="one">%1$d sélectionné</item>
+        <item quantity="many">%1$d sélectionnés</item>
+        <item quantity="other">%1$d sélectionnés</item>
+    </plurals>
+    <!-- in-app camera end -->
 </resources>

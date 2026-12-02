@@ -2081,4 +2081,42 @@
     <string name="chat_load_older_offline">Connect to load older messages</string>
     <string name="chat_load_older_failed">Couldn\'t ask your phone for older messages</string>
     <!-- sweep5 end -->
+    <!-- in-app camera -->
+    <string name="camera_close">Close camera</string>
+    <string name="camera_flash_off">Flash off</string>
+    <string name="camera_flash_auto">Flash auto</string>
+    <string name="camera_flash_on">Flash on</string>
+    <string name="camera_switch">Switch camera</string>
+    <string name="camera_open_gallery">Open gallery</string>
+    <string name="camera_take_photo">Take photo</string>
+    <string name="camera_record_video">Record video</string>
+    <string name="camera_stop_recording">Stop recording</string>
+    <string name="camera_discard_recording">Discard video</string>
+    <string name="camera_mode_photo">Photo</string>
+    <string name="camera_mode_video">Video</string>
+    <string name="camera_hint_hold_for_video">Hold for video, tap for photo</string>
+    <string name="camera_hint_tap_to_record">Tap to start recording</string>
+    <string name="camera_hint_slide_to_zoom">Slide up to zoom</string>
+    <string name="camera_recording">Recording</string>
+    <string name="camera_recent_allow">Show recent photos</string>
+    <string name="camera_send_selected">Send selected</string>
+    <string name="camera_zoom">Zoom %1$s</string>
+    <string name="camera_error_start">Couldn\'t start the camera.</string>
+    <string name="camera_error_in_use">The camera is being used by another app or a call.</string>
+    <string name="camera_error_disabled">The camera is turned off on this phone.</string>
+    <string name="camera_error_no_camera">Wupp can\'t find a camera on this phone.</string>
+    <string name="camera_retry">Try again</string>
+    <string name="camera_use_phone_camera">Use phone camera app</string>
+    <string name="camera_photo_failed">Couldn\'t take the photo. Try again.</string>
+    <string name="camera_video_failed">Couldn\'t save the video. Try again.</string>
+    <string name="camera_video_too_short">Hold a little longer to record a video.</string>
+    <string name="camera_mic_needed">Allow the microphone to record videos with sound.</string>
+    <string name="camera_recording_muted">Recording without sound. Allow the microphone in Settings to add it.</string>
+    <string name="settings_in_app_camera_title">In-app camera</string>
+    <string name="settings_in_app_camera_subtitle">Take photos and videos right inside Wupp. Turn off to use your phone\'s camera app instead.</string>
+    <plurals name="camera_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <!-- in-app camera end -->
 </resources>

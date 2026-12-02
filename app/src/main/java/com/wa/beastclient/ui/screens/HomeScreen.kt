@@ -446,7 +446,7 @@ fun HomeScreen(
     onTelegramSettingsHighlightConsumed: () -> Unit = {},
     pendingShortcutAction: com.wa.beastclient.core.shortcuts.AppShortcutManager.StaticShortcutAction? = null,
     onShortcutActionConsumed: () -> Unit = {},
-    onCameraCaptured: (android.net.Uri) -> Unit = {}
+    onCameraCaptured: (List<com.wa.beastclient.ui.camera.CapturedMedia>) -> Unit = {}
 ) {
     val colors = LocalWaColors.current
     val mono = LocalWaMonoFamily.current
@@ -787,7 +787,10 @@ fun HomeScreen(
             onSelectTab(3)
         }
     }
-    val openCameraToChat = com.wa.beastclient.ui.components.rememberCameraToChatLauncher(onCameraCaptured)
+    // Photo or video first, then pick the chat (#297, #384). Wupp's own camera unless turned off.
+    val homeCamera = com.wa.beastclient.ui.camera.rememberWuppCameraLauncher(onCaptured = onCameraCaptured)
+    val openCameraToChat: () -> Unit = { homeCamera.open() }
+    com.wa.beastclient.ui.camera.WuppCameraHost(homeCamera)
     LaunchedEffect(pendingShortcutAction, activeTabOrder) {
         when (pendingShortcutAction) {
             com.wa.beastclient.core.shortcuts.AppShortcutManager.StaticShortcutAction.CAMERA -> {
@@ -6266,7 +6269,7 @@ private fun ToolsVaultTab(
             matchesSearch("deleted", "edited", "history", "vault", "call recordings", "view once", "sticker studio")
             )
         val showMediaSection = showCategory(SettingsCategory.MEDIA) && (
-            matchesSearch(stringResource(R.string.settings_manage_storage_title), "storage", "cache", "auto-download", "mobile data", "wifi", "roaming", "media visibility", "gallery", "hide contact media")
+            matchesSearch(stringResource(R.string.settings_manage_storage_title), stringResource(R.string.settings_in_app_camera_title), "storage", "cache", "auto-download", "mobile data", "wifi", "roaming", "media visibility", "gallery", "hide contact media", "camera", "photo", "video")
             )
         val showAppearanceSection = showCategory(SettingsCategory.APPEARANCE) && (
             matchesSearch("theme", "oled", "material you", "accent", "bubble", "font", "wallpaper", "reactions", "emoji", "language", "enter sends", "sticker", "confirm")
@@ -6955,6 +6958,19 @@ private fun ToolsVaultTab(
                             subtitle = stringResource(R.string.settings_manage_storage_subtitle),
                             position = ExpressiveSegmentPosition.TOP,
                             onClick = { showStorageUsageDialog = true }
+                        )
+                        ExpressiveSegmentedSwitchRow(
+                            icon = WuppGlyphs.AttachCamera,
+                            title = stringResource(R.string.settings_in_app_camera_title),
+                            checked = stealth.useInAppCamera,
+                            position = ExpressiveSegmentPosition.MIDDLE,
+                            onInfoClick = {
+                                infoDialogContent = appString(R.string.settings_in_app_camera_title) to
+                                    appString(R.string.settings_in_app_camera_subtitle)
+                            },
+                            onCheckedChange = {
+                                viewModel.updateGlobalStealth { c -> c.copy(useInAppCamera = it) }
+                            }
                         )
                         ExpressiveSegmentedSwitchRow(
                             icon = WuppGlyphs.DownloadTray,

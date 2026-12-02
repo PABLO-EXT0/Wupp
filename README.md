@@ -146,6 +146,6 @@ Wupp is an independent open-source app and is not affiliated with or endorsed by
 
 ## Credits & License
 
-Built with [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), Jetpack Compose, Material 3, Room, Media3, and Coil. Licensed under the [MIT License](LICENSE).
+Built with [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), Jetpack Compose, Material 3, Room, Media3, CameraX, and Coil. Licensed under the [MIT License](LICENSE).
 
 - Call Audio Emoji `fbi_1` (`app/src/main/res/raw/call_emoji_fbi.wav`) is used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (`attribution_4`). All other bundled call audio emojis (`buzzer`, `cry`, `fart`, `meow`, `rimshot`) are CC0 / public domain.

@@ -1957,4 +1957,46 @@
     <string name="chat_load_older_offline">اتصل بالإنترنت لتحميل الرسائل الأقدم</string>
     <string name="chat_load_older_failed">تعذّر طلب الرسائل الأقدم من هاتفك</string>
     <!-- sweep5 end -->
+    <!-- in-app camera -->
+    <string name="camera_close">إغلاق الكاميرا</string>
+    <string name="camera_flash_off">الفلاش متوقف</string>
+    <string name="camera_flash_auto">الفلاش تلقائي</string>
+    <string name="camera_flash_on">الفلاش يعمل</string>
+    <string name="camera_switch">تبديل الكاميرا</string>
+    <string name="camera_open_gallery">فتح المعرض</string>
+    <string name="camera_take_photo">التقاط صورة</string>
+    <string name="camera_record_video">تسجيل فيديو</string>
+    <string name="camera_stop_recording">إيقاف التسجيل</string>
+    <string name="camera_discard_recording">تجاهل الفيديو</string>
+    <string name="camera_mode_photo">صورة</string>
+    <string name="camera_mode_video">فيديو</string>
+    <string name="camera_hint_hold_for_video">اضغط مطولًا للفيديو، واضغط مرة للصورة</string>
+    <string name="camera_hint_tap_to_record">اضغط لبدء التسجيل</string>
+    <string name="camera_hint_slide_to_zoom">اسحب للأعلى للتكبير</string>
+    <string name="camera_recording">جارٍ التسجيل</string>
+    <string name="camera_recent_allow">عرض الصور الأخيرة</string>
+    <string name="camera_send_selected">إرسال المحدد</string>
+    <string name="camera_zoom">تكبير %1$s</string>
+    <string name="camera_error_start">تعذّر تشغيل الكاميرا.</string>
+    <string name="camera_error_in_use">الكاميرا مستخدمة في تطبيق آخر أو مكالمة.</string>
+    <string name="camera_error_disabled">الكاميرا متوقفة على هذا الهاتف.</string>
+    <string name="camera_error_no_camera">لا يجد Wupp كاميرا على هذا الهاتف.</string>
+    <string name="camera_retry">إعادة المحاولة</string>
+    <string name="camera_use_phone_camera">استخدام تطبيق كاميرا الهاتف</string>
+    <string name="camera_photo_failed">تعذّر التقاط الصورة. حاول مرة أخرى.</string>
+    <string name="camera_video_failed">تعذّر حفظ الفيديو. حاول مرة أخرى.</string>
+    <string name="camera_video_too_short">اضغط مطولًا قليلًا لتسجيل فيديو.</string>
+    <string name="camera_mic_needed">اسمح باستخدام الميكروفون لتسجيل الفيديو بالصوت.</string>
+    <string name="camera_recording_muted">التسجيل بدون صوت. اسمح بالميكروفون من الإعدادات لإضافته.</string>
+    <string name="settings_in_app_camera_title">الكاميرا داخل التطبيق</string>
+    <string name="settings_in_app_camera_subtitle">التقط الصور والفيديوهات داخل Wupp مباشرة. أوقفه لاستخدام تطبيق كاميرا هاتفك بدلًا منه.</string>
+    <plurals name="camera_selected_count">
+        <item quantity="zero">%1$d محدد</item>
+        <item quantity="one">عنصر واحد محدد</item>
+        <item quantity="two">عنصران محددان</item>
+        <item quantity="few">%1$d عناصر محددة</item>
+        <item quantity="many">%1$d عنصرًا محددًا</item>
+        <item quantity="other">%1$d عنصر محدد</item>
+    </plurals>
+    <!-- in-app camera end -->
 </resources>
