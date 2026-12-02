@@ -759,6 +759,8 @@
     <string name="chat_group_admin">Grup yöneticisi</string>
     <string name="chat_tap_to_load">Yüklemek için dokunun</string>
     <string name="chat_download_sticker">Çıkartmayı indir</string>
+    <string name="chat_sticker_sound_play">Çıkartma sesini çal</string>
+    <string name="chat_sticker_sound_stop">Çıkartma sesini durdur</string>
     <string name="chat_channel">Kanal</string>
     <string name="chat_yesterday">Dün</string>
     <string name="chat_today">Bugün</string>

@@ -268,7 +268,9 @@ import com.wa.beastclient.data.db.ChatEntity
 import com.wa.beastclient.data.db.ContactEntity
 import com.wa.beastclient.data.db.MessageEntity
 import com.wa.beastclient.data.db.StatusEntity
+import com.wa.beastclient.domain.contacts.ContactDirectory
 import com.wa.beastclient.domain.contacts.DeviceContactFallbackResolver
+import com.wa.beastclient.domain.contacts.DirectoryPerson
 import com.wa.beastclient.domain.security.AppLockManager
 import com.wa.beastclient.domain.security.AppLockMode
 import com.wa.beastclient.domain.stealth.AntiCallMode
@@ -2911,57 +2913,21 @@ private fun CallsTab(
             }
         }
 
-        val callableContacts = remember(allChats, allContacts, hiddenLockedJids, normalizedQuery, queryDigits) {
-            val byJid = LinkedHashMap<String, ChatEntity>(allContacts.size + allChats.size)
-            for (c in allContacts) {
-                if (c.jid.endsWith("@g.us") || c.jid.endsWith("@newsletter") ||
-                    c.jid == "status@broadcast" || c.jid.endsWith("@broadcast") ||
-                    c.jid in hiddenLockedJids || c.jid.substringBefore("@").substringBefore(":") in hiddenLockedJids
-                ) continue
-                byJid[c.jid] = ChatEntity(
-                    jid = c.jid,
-                    name = c.name,
-                    avatarPath = c.avatarPath,
-                    aboutText = c.aboutText,
-                    isFavorite = c.isSaved
-                )
-            }
-            for (ch in allChats) {
-                if (ch.isGroup || ch.isCommunityParent || ch.jid.endsWith("@newsletter") ||
-                    ch.jid == "status@broadcast" || ch.jid.endsWith("@broadcast") ||
-                    ch.isPhantomEmptyDm() ||
-                    ch.jid in hiddenLockedJids || ch.jid.substringBefore("@").substringBefore(":") in hiddenLockedJids
-                ) continue
-                val existing = byJid[ch.jid]
-                if (existing == null) {
-                    byJid[ch.jid] = ch
-                } else {
-                    val bare = ch.jid.substringBefore("@")
-                    val existingReal = existing.name.isNotBlank() && existing.name != bare && existing.name != ch.jid && !existing.name.startsWith("+")
-                    val chReal = ch.name.isNotBlank() && ch.name != bare && ch.name != ch.jid && !ch.name.startsWith("+")
-                    byJid[ch.jid] = existing.copy(
-                        name = when {
-                            existingReal && !chReal -> existing.name
-                            chReal -> ch.name
-                            else -> ch.name.ifBlank { existing.name }
-                        },
-                        avatarPath = ch.avatarPath?.takeIf { it.isNotBlank() } ?: existing.avatarPath,
-                        aboutText = ch.aboutText.ifBlank { existing.aboutText },
-                        lastMessageTimestamp = maxOf(existing.lastMessageTimestamp, ch.lastMessageTimestamp)
-                    )
-                }
-            }
-            val sorted = byJid.values.sortedWith(
-                compareByDescending<ChatEntity> { it.isFavorite }
-                    .thenByDescending { it.lastMessageTimestamp > 0L }
-                    .thenBy { it.name.lowercase() }
-            )
-            val narrowed = if (normalizedQuery.isEmpty()) sorted else sorted.filter { peer ->
-                peer.name.lowercase().contains(normalizedQuery) ||
-                    peer.jid.lowercase().contains(normalizedQuery) ||
-                    (queryDigits.length >= 3 && peer.jid.substringBefore("@").contains(queryDigits))
-            }
-            narrowed.take(80)
+        // One entry per person (hidden-number and phone records joined). With no search, only
+        // people the user knows are offered; strangers from groups show up only when searched.
+        val callDirectory = remember(allChats, allContacts, hiddenLockedJids, ownJid) {
+            ContactDirectory.build(
+                contacts = allContacts,
+                chats = allChats,
+                ownJid = ownJid,
+                lidToPn = HashMap(WaRealtimeService.persistedLidToPn),
+                skipJid = { jid -> jid in hiddenLockedJids || jid.substringBefore("@") in hiddenLockedJids }
+            ).sortedWith(contactPickerOrder)
+        }
+        val callableContacts = remember(callDirectory, normalizedQuery, queryDigits) {
+            val narrowed = if (normalizedQuery.isEmpty()) callDirectory.filter { it.isKnown }
+            else callDirectory.filter { it.matchesPickerQuery(normalizedQuery, queryDigits) }
+            narrowed.take(80).map { it.toPickerChat() }
         }
 
         val displayedLogs = remember(filteredLogs, callFilter, chatLookup) {
@@ -8326,57 +8292,23 @@ private fun NewChatPickerDialog(
             )
         }
     }
+    // One entry per person (hidden-number and phone records joined). With no search, only people
+    // the user knows are offered; strangers from groups show up only when searched.
     val mergedContacts = remember(chats, contacts, ownJid) {
-        val byJid = LinkedHashMap<String, ChatEntity>(contacts.size + chats.size)
-        for (c in contacts) {
-            if (c.jid.endsWith("@g.us") || c.jid.endsWith("@newsletter") || c.jid == "status@broadcast" || c.jid.endsWith("@broadcast")) continue
-            if (StealthMatrixManager.isSelfChatJid(c.jid, ownJid)) continue
-            byJid[c.jid] = ChatEntity(
-                jid = c.jid,
-                name = c.name,
-                avatarPath = c.avatarPath,
-                aboutText = c.aboutText,
-                isFavorite = c.isSaved
-            )
-        }
-        for (ch in chats) {
-            if (ch.isGroup || ch.isCommunityParent || ch.jid.endsWith("@newsletter") || ch.jid == "status@broadcast" || ch.jid.endsWith("@broadcast")) continue
-            if (StealthMatrixManager.isSelfChatJid(ch.jid, ownJid)) continue
-            val existing = byJid[ch.jid]
-            if (existing == null) {
-                byJid[ch.jid] = ch
-            } else {
-                val bare = ch.jid.substringBefore("@")
-                val existingReal = existing.name.isNotBlank() && existing.name != bare && existing.name != ch.jid && !existing.name.startsWith("+")
-                val chReal = ch.name.isNotBlank() && ch.name != bare && ch.name != ch.jid && !ch.name.startsWith("+")
-                byJid[ch.jid] = existing.copy(
-                    name = when {
-                        existingReal && !chReal -> existing.name
-                        chReal -> ch.name
-                        else -> ch.name.ifBlank { existing.name }
-                    },
-                    avatarPath = ch.avatarPath?.takeIf { it.isNotBlank() } ?: existing.avatarPath,
-                    aboutText = ch.aboutText.ifBlank { existing.aboutText },
-                    lastMessageTimestamp = maxOf(existing.lastMessageTimestamp, ch.lastMessageTimestamp)
-                )
-            }
-        }
-        byJid.values.sortedWith(
-            compareByDescending<ChatEntity> { it.isFavorite }
-                .thenByDescending { it.lastMessageTimestamp > 0L }
-                .thenBy { it.name.lowercase() }
-        )
+        ContactDirectory.build(
+            contacts = contacts,
+            chats = chats,
+            ownJid = ownJid,
+            lidToPn = HashMap(WaRealtimeService.persistedLidToPn)
+        ).sortedWith(contactPickerOrder)
     }
     val digitsQuery = remember(query) { query.filter { it.isDigit() } }
     val filtered = remember(mergedContacts, query) {
         val q = query.trim().lowercase()
         val qDigits = q.filter { it.isDigit() }
-        if (q.isEmpty()) mergedContacts.take(60)
-        else mergedContacts.filter {
-            it.name.lowercase().contains(q) ||
-                it.jid.lowercase().contains(q) ||
-                (qDigits.length >= 3 && it.jid.substringBefore("@").contains(qDigits))
-        }.take(60)
+        val matches = if (q.isEmpty()) mergedContacts.filter { it.isKnown }
+        else mergedContacts.filter { it.matchesPickerQuery(q, qDigits) }
+        matches.take(60).map { it.toPickerChat() }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -8823,3 +8755,30 @@ internal fun chatListTitle(chat: ChatEntity): String {
         .formatIntlPhoneCompact(raw)
         .ifBlank { raw }
 }
+
+/** Saved contacts first, then people with a chat, then named before bare numbers, then by name. */
+private val contactPickerOrder: Comparator<DirectoryPerson> =
+    compareByDescending<DirectoryPerson> { it.isSaved }
+        .thenByDescending { it.hasChat }
+        .thenBy { ContactDirectory.looksLikeNumber(it.name) }
+        .thenBy { it.displayName.lowercase() }
+
+/** [query] is already trimmed and lowercased; [queryDigits] holds its digits. */
+private fun DirectoryPerson.matchesPickerQuery(query: String, queryDigits: String): Boolean =
+    displayName.lowercase().contains(query) ||
+        jid.lowercase().contains(query) ||
+        (queryDigits.length >= 3 && (
+            phone.filter { it.isDigit() }.contains(queryDigits) ||
+                jid.substringBefore("@").contains(queryDigits)
+            ))
+
+/** Row model for the pickers, which draw chat rows. */
+private fun DirectoryPerson.toPickerChat(): ChatEntity = ChatEntity(
+    jid = jid,
+    name = displayName,
+    avatarPath = avatarPath,
+    aboutText = aboutText,
+    isFavorite = isSaved,
+    lastMessageTimestamp = lastMessageTimestamp
+)
+

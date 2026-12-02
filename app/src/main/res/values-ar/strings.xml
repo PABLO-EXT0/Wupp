@@ -1089,6 +1089,8 @@
     <string name="chat_group_admin">مشرف المجموعة</string>
     <string name="chat_tap_to_load">انقر للتحميل</string>
     <string name="chat_download_sticker">تنزيل الملصق</string>
+    <string name="chat_sticker_sound_play">تشغيل صوت الملصق</string>
+    <string name="chat_sticker_sound_stop">إيقاف صوت الملصق</string>
     <string name="chat_channel">قناة</string>
     <string name="chat_yesterday">أمس</string>
     <string name="chat_today">اليوم</string>

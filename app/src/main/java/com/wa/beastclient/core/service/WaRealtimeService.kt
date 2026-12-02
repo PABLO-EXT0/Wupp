@@ -256,7 +256,8 @@ internal fun resolveEventChannelRoute(eventType: String): RealtimeEventRoute = w
     "CALL_ACCEPTED_ELSEWHERE" -> RealtimeEventRoute.CALL
     "HISTORY_SYNC_BATCH",
     "CONTACTS_SYNC_BATCH",
-    "LID_PN_MAPPINGS" -> RealtimeEventRoute.SYNC
+    "LID_PN_MAPPINGS",
+    "MEMBER_LABELS_SYNC" -> RealtimeEventRoute.SYNC
     "MEDIA_DOWNLOADED",
     "MEDIA_DOWNLOAD_STATUS" -> RealtimeEventRoute.MEDIA
     else -> RealtimeEventRoute.REALTIME
@@ -506,6 +507,23 @@ class WaRealtimeService : Service() {
             markDuplicateLidCleaned(lid)
             if (activeChatJid.value == lid) activeChatJid.value = pn
         }
+    }
+
+    /** One member label update from a label-change message or a history member list (#403). */
+    private fun handleMemberLabelUpdate(groupJid: String, entry: JSONObject) {
+        if (!groupJid.endsWith("@g.us")) return
+        val ids = entry.optJSONArray("memberJids") ?: return
+        val memberJids = (0 until ids.length())
+            .map { stripJidDevice(ids.optString(it)) }
+            .filter { it.isNotBlank() }
+        if (memberJids.isEmpty()) return
+        MemberLabelStore.record(
+            applicationContext,
+            groupJid,
+            memberJids,
+            entry.optString("label"),
+            labelTsMs = entry.optLong("labelTsMs", 0L)
+        )
     }
 
     private fun stripJidDevice(rawJid: String): String {
@@ -778,6 +796,7 @@ class WaRealtimeService : Service() {
             while (syncChannel.tryReceive().isSuccess) {}
         }
         pendingDownloadedMedia.clear()
+        clearStickerSoundPaths()
         pushnameCache.clear()
         requestedAvatarJids.clear()
         pendingReactions.clear()
@@ -1655,6 +1674,16 @@ class WaRealtimeService : Service() {
                 }
             }
             "LID_PN_MAPPINGS" -> handleLidPnMappings(json)
+            "MEMBER_LABEL_UPDATE" -> handleMemberLabelUpdate(json.optString("groupJid"), json)
+            "MEMBER_LABELS_SYNC" -> {
+                val groupJid = json.optString("groupJid")
+                val entries = json.optJSONArray("labels")
+                if (entries != null) {
+                    for (i in 0 until entries.length()) {
+                        entries.optJSONObject(i)?.let { handleMemberLabelUpdate(groupJid, it) }
+                    }
+                }
+            }
             "HISTORY_SYNC_BATCH" -> {
                 handleHistorySyncBatch(json)
                 applyPendingPinsIfAny()
@@ -2975,6 +3004,15 @@ class WaRealtimeService : Service() {
             _failedMediaIds.value = _failedMediaIds.value - messageId
         }
 
+        // A sticker's sound (#403). It is not a message of its own, so it never touches the
+        // message table, gallery export or transcription.
+        if (isStickerSoundId(messageId)) {
+            if (localPath.isNotBlank() && File(localPath).let { it.exists() && it.length() > 0L }) {
+                rememberStickerSoundPath(messageId.removeSuffix(STICKER_SOUND_SUFFIX), localPath)
+            }
+            return
+        }
+
         if (isStatus) {
             dao.updateStatusMedia(messageId, localPath)
             return
@@ -3779,13 +3817,18 @@ class WaRealtimeService : Service() {
 
     private fun parseNormalizedMessage(json: JSONObject): MessageEntity {
         val chatJidForLabel = json.optString("chatJid")
-        if (chatJidForLabel.endsWith("@g.us") && !json.optBoolean("isFromMe", false) && json.has("memberLabel")) {
+        // Only messages that actually carry a label update it (#403). Plain text and most other
+        // messages carry none, and must not wipe the label the member set.
+        if (chatJidForLabel.endsWith("@g.us") &&
+            !json.optBoolean("isFromMe", false) &&
+            json.optBoolean("hasMemberLabel", false)
+        ) {
             MemberLabelStore.record(
                 applicationContext,
                 chatJidForLabel,
                 listOf(stripJidDevice(json.optString("senderJid")), stripJidDevice(json.optString("altSenderJid"))),
                 json.optString("memberLabel"),
-                fromHistory = json.optBoolean("isSync", false)
+                labelTsMs = json.optLong("memberLabelTsMs", 0L)
             )
         }
         val body = json.optString("body")
@@ -5780,6 +5823,71 @@ class WaRealtimeService : Service() {
                 .onSuccess {
                     galleryPrefs.edit().putBoolean(exportKey, true).apply()
                 }
+        }
+
+        /** Download id of a sticker's sound; must match the bridge's `STICKER_SOUND_SUFFIX`. */
+        internal const val STICKER_SOUND_SUFFIX = "__sound"
+        private const val STICKER_SOUND_REQUEST_TIMEOUT_MS = 30_000L
+        private const val MAX_STICKER_SOUND_PATHS = 300
+
+        internal fun stickerSoundId(stickerId: String): String = stickerId + STICKER_SOUND_SUFFIX
+
+        internal fun isStickerSoundId(id: String): Boolean =
+            id.length > STICKER_SOUND_SUFFIX.length && id.endsWith(STICKER_SOUND_SUFFIX)
+
+        /** Downloaded sticker sounds this session, by sticker message id. */
+        private val _stickerSoundPaths = MutableStateFlow<Map<String, String>>(emptyMap())
+        val stickerSoundPaths: StateFlow<Map<String, String>> = _stickerSoundPaths.asStateFlow()
+
+        private fun rememberStickerSoundPath(stickerId: String, path: String) {
+            val current = _stickerSoundPaths.value
+            val trimmed = if (current.size >= MAX_STICKER_SOUND_PATHS) {
+                current.entries.drop(current.size - MAX_STICKER_SOUND_PATHS + 1).associate { it.key to it.value }
+            } else {
+                current
+            }
+            _stickerSoundPaths.value = trimmed + (stickerId to path)
+        }
+
+        internal fun clearStickerSoundPaths() {
+            _stickerSoundPaths.value = emptyMap()
+        }
+
+        /**
+         * Fetches a sticker's sound when the user taps its speaker (#403). Only ever user-started,
+         * one sticker at a time, like the official app. If the file is already on the phone the
+         * bridge answers straight away without any server traffic.
+         */
+        fun requestStickerSoundDownload(context: Context, msg: MessageEntity) {
+            if (msg.id.isBlank() || msg.msgType != "STICKER" || msg.durationSec <= 0) return
+            val soundId = stickerSoundId(msg.id)
+            val nowMs = System.currentTimeMillis()
+            val startedAt = downloadingStartedAtMs[soundId]
+            if (_downloadingMediaIds.value.contains(soundId) &&
+                startedAt != null && nowMs - startedAt < STICKER_SOUND_REQUEST_TIMEOUT_MS
+            ) return
+            if (StealthMatrixManager.config.value.offlineMode) {
+                _failedMediaIds.value = _failedMediaIds.value +
+                    (soundId to appString(R.string.wa_realtime_offline_go_live_to_download))
+                return
+            }
+            downloadingStartedAtMs[soundId] = nowMs
+            _downloadingMediaIds.value = _downloadingMediaIds.value + soundId
+            _failedMediaIds.value = _failedMediaIds.value - soundId
+            companionScope.launch {
+                val sent = runCatching {
+                    Whatsbridge.requestMediaDownload(msg.chatJid, msg.senderJid, soundId, msg.timestamp)
+                }
+                if (sent.isFailure) {
+                    Log.w(TAG, "sticker sound request failed for ${msg.id}: ${sent.exceptionOrNull()?.message}")
+                }
+                if (sent.isSuccess) delay(STICKER_SOUND_REQUEST_TIMEOUT_MS)
+                if (_downloadingMediaIds.value.contains(soundId) && !_stickerSoundPaths.value.containsKey(msg.id)) {
+                    downloadingStartedAtMs.remove(soundId)
+                    _downloadingMediaIds.value = _downloadingMediaIds.value - soundId
+                    _failedMediaIds.value = _failedMediaIds.value + (soundId to "Tap to retry")
+                }
+            }
         }
 
         fun requestMediaDownload(context: Context, msg: MessageEntity, userInitiated: Boolean = true) {

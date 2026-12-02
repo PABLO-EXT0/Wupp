@@ -99,6 +99,8 @@ import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.AlternateEmail
@@ -260,6 +262,7 @@ import com.wa.beastclient.data.db.ChatEntity
 import com.wa.beastclient.data.db.MessageEntity
 import com.wa.beastclient.data.db.MessageReactionEntity
 import com.wa.beastclient.data.media.OutboundQualityMode
+import com.wa.beastclient.data.media.StickerSoundPlayer
 import com.wa.beastclient.data.media.isStickerMatchedByFavoriteKeys
 import com.wa.beastclient.domain.contacts.DeviceContactFallbackResolver
 import com.wa.beastclient.domain.contacts.MemberLabelStore
@@ -8548,6 +8551,75 @@ private fun resolveQuotedBannerSender(
     )
 }
 
+/**
+ * Speaker button on a sticker that has a sound (#403). The sound is fetched only when tapped,
+ * then plays once. Tapping again while it plays stops it.
+ */
+@Composable
+private fun StickerSoundButton(msg: MessageEntity, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val playingId by StickerSoundPlayer.playingId.collectAsState()
+    val soundPaths by WaRealtimeService.stickerSoundPaths.collectAsState()
+    val downloadingIds by WaRealtimeService.downloadingMediaIds.collectAsState()
+    val failedIds by WaRealtimeService.failedMediaIds.collectAsState()
+    val soundId = remember(msg.id) { WaRealtimeService.stickerSoundId(msg.id) }
+    val soundPath = soundPaths[msg.id]
+    val isPlaying = playingId == msg.id
+    val isFetching = soundId in downloadingIds
+    var playWhenReady by remember(msg.id) { mutableStateOf(false) }
+
+    // Play as soon as the sound the user asked for arrives; give up if it fails.
+    LaunchedEffect(playWhenReady, soundPath, soundId in failedIds) {
+        if (!playWhenReady) return@LaunchedEffect
+        if (soundPath != null) {
+            playWhenReady = false
+            StickerSoundPlayer.play(context, msg.id, soundPath)
+        } else if (soundId in failedIds) {
+            playWhenReady = false
+        }
+    }
+    // Stop when this bubble leaves the screen.
+    DisposableEffect(msg.id) {
+        onDispose { StickerSoundPlayer.stopIfPlaying(msg.id) }
+    }
+
+    val label = appString(if (isPlaying) R.string.chat_sticker_sound_stop else R.string.chat_sticker_sound_play)
+    Box(
+        modifier = modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(onClickLabel = label) {
+                when {
+                    isPlaying -> StickerSoundPlayer.stop()
+                    soundPath != null && File(soundPath).exists() ->
+                        StickerSoundPlayer.play(context, msg.id, soundPath)
+                    else -> {
+                        playWhenReady = true
+                        WaRealtimeService.requestStickerSoundDownload(context, msg)
+                    }
+                }
+            }
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center
+    ) {
+        if (isFetching && playWhenReady) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                color = Color.White,
+                strokeWidth = 1.5.dp
+            )
+        } else {
+            Icon(
+                imageVector = if (isPlaying) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun StickerMessageBubbleItem(
     msg: MessageEntity,
@@ -8677,6 +8749,16 @@ private fun StickerMessageBubbleItem(
                     }
                 }
             }
+        }
+
+        // Stickers that carry a sound get a speaker button, muted until tapped (#403).
+        if (msg.durationSec > 0 && !isSelectionMode) {
+            StickerSoundButton(
+                msg = msg,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 4.dp, top = 4.dp)
+            )
         }
 
         // WhatsApp-style floating dark timestamp pill

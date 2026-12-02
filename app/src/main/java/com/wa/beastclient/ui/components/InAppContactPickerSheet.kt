@@ -53,7 +53,8 @@ import androidx.core.content.ContextCompat
 import com.wa.beastclient.data.db.ChatEntity
 import com.wa.beastclient.data.db.ContactEntity
 import com.wa.beastclient.domain.contacts.DeviceContactFallbackResolver
-import com.wa.beastclient.domain.stealth.StealthMatrixManager
+import com.wa.beastclient.core.service.WaRealtimeService
+import com.wa.beastclient.domain.contacts.ContactDirectory
 import com.wa.beastclient.ui.theme.WaColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -79,8 +80,7 @@ private fun contactDedupKey(phone: String, fallback: String): String {
     return if (digits.length >= 7) digits.takeLast(10) else fallback
 }
 
-private fun looksLikeNumber(name: String): Boolean =
-    name.isBlank() || name.trimStart().let { it.startsWith("+") || it.firstOrNull()?.isDigit() == true }
+private fun looksLikeNumber(name: String): Boolean = ContactDirectory.looksLikeNumber(name)
 
 /**
  * Loads contacts directly within Wupp without opening the external OS Contacts app.
@@ -109,71 +109,32 @@ fun InAppContactPickerSheet(
         val list = withContext(Dispatchers.IO) {
             val byKey = LinkedHashMap<String, InAppContactItem>()
 
-            // 1. In-app synced contacts.
+            // 1. WhatsApp contacts and 1:1 chats, merged per person.
             // The contacts table holds everyone Wupp has seen, including every member of every
-            // group, so it can run to thousands of unnamed numbers. Only saved contacts are listed
-            // up front; unsaved ones stay reachable through search. Entries without a phone number
-            // (hidden-number @lid accounts) are skipped: a contact card needs a number.
-            for (c in contacts) {
-                if (c.jid.endsWith("@g.us") || c.jid.endsWith("@newsletter") ||
-                    c.jid == "status@broadcast" || c.jid.endsWith("@broadcast")
-                ) continue
-                if (StealthMatrixManager.isSelfChatJid(c.jid, ownJid)) continue
-
-                val phone = if (c.jid.endsWith("@s.whatsapp.net")) {
-                    "+${c.jid.substringBefore("@")}"
-                } else {
-                    ""
-                }
+            // group, so it can run to thousands of unnamed numbers. ContactDirectory joins each
+            // person's hidden-number (@lid) and phone records, so a saved name and the number end
+            // up on one entry. People you know (saved, or a real chat) are listed up front; anyone
+            // else stays reachable through search. Entries without a phone number are skipped:
+            // a contact card needs one.
+            val people = ContactDirectory.build(
+                contacts = contacts,
+                chats = chats,
+                ownJid = ownJid,
+                lidToPn = HashMap(WaRealtimeService.persistedLidToPn)
+            )
+            for (person in people) {
+                val phone = person.phone
                 if (phone.isBlank()) continue
-                val name = c.name.trim().ifBlank { phone }
-                val key = contactDedupKey(phone, c.jid)
-                byKey[key] = InAppContactItem(
-                    displayName = name,
+                val label = if (person.hasChat && !person.isSaved) "Chat" else "WhatsApp"
+                byKey[contactDedupKey(phone, person.jid)] = InAppContactItem(
+                    displayName = person.name.ifBlank { phone },
                     phoneNumber = phone,
-                    phoneTypeLabel = "WhatsApp",
-                    jid = c.jid,
-                    avatarPath = c.avatarPath,
-                    allPhones = listOf(phone to "WhatsApp"),
-                    searchOnly = !c.isSaved
+                    phoneTypeLabel = label,
+                    jid = person.phoneJid.orEmpty(),
+                    avatarPath = person.avatarPath,
+                    allPhones = listOf(phone to label),
+                    searchOnly = !person.isKnown
                 )
-            }
-
-            // 2. In-app 1:1 chats
-            for (ch in chats) {
-                if (ch.isGroup || ch.isCommunityParent || ch.jid.endsWith("@newsletter") ||
-                    ch.jid == "status@broadcast" || ch.jid.endsWith("@broadcast")
-                ) continue
-                if (StealthMatrixManager.isSelfChatJid(ch.jid, ownJid)) continue
-
-                val phone = if (ch.jid.endsWith("@s.whatsapp.net")) {
-                    "+${ch.jid.substringBefore("@")}"
-                } else {
-                    ""
-                }
-                if (phone.isBlank()) continue
-                val key = contactDedupKey(phone, ch.jid)
-                val existing = byKey[key]
-                if (existing == null) {
-                    val name = ch.name.trim().ifBlank { phone }
-                    byKey[key] = InAppContactItem(
-                        displayName = name,
-                        phoneNumber = phone,
-                        phoneTypeLabel = "Chat",
-                        jid = ch.jid,
-                        avatarPath = ch.avatarPath,
-                        allPhones = listOf(phone to "Chat")
-                    )
-                } else {
-                    // Someone you actually chat with is listed even if unsaved.
-                    val realName = ch.name.trim()
-                    val betterName = realName.isNotBlank() && !looksLikeNumber(realName) && looksLikeNumber(existing.displayName)
-                    byKey[key] = existing.copy(
-                        displayName = if (betterName) realName else existing.displayName,
-                        avatarPath = if (betterName) ch.avatarPath?.takeIf { it.isNotBlank() } ?: existing.avatarPath else existing.avatarPath,
-                        searchOnly = false
-                    )
-                }
             }
 
             // 3. Device phonebook (if permission granted)

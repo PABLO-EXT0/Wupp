@@ -1114,6 +1114,8 @@
     <string name="chat_group_admin">Admin del gruppo</string>
     <string name="chat_tap_to_load">Tocca per caricare</string>
     <string name="chat_download_sticker">Scarica sticker</string>
+    <string name="chat_sticker_sound_play">Riproduci suono dello sticker</string>
+    <string name="chat_sticker_sound_stop">Interrompi suono dello sticker</string>
     <string name="chat_channel">Canale</string>
     <string name="chat_yesterday">Ieri</string>
     <string name="chat_today">Oggi</string>

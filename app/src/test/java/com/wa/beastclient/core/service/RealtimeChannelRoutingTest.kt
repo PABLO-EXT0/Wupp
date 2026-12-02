@@ -10,6 +10,7 @@ class RealtimeChannelRoutingTest {
         assertEquals(RealtimeEventRoute.SYNC, resolveEventChannelRoute("LID_PN_MAPPINGS"))
         assertEquals(RealtimeEventRoute.SYNC, resolveEventChannelRoute("HISTORY_SYNC_BATCH"))
         assertEquals(RealtimeEventRoute.SYNC, resolveEventChannelRoute("CONTACTS_SYNC_BATCH"))
+        assertEquals(RealtimeEventRoute.SYNC, resolveEventChannelRoute("MEMBER_LABELS_SYNC"))
     }
 
     @Test
@@ -18,6 +19,7 @@ class RealtimeChannelRoutingTest {
         assertEquals(RealtimeEventRoute.REALTIME, resolveEventChannelRoute("MESSAGE_UPSERT"))
         assertEquals(RealtimeEventRoute.REALTIME, resolveEventChannelRoute("RECEIPT"))
         assertEquals(RealtimeEventRoute.REALTIME, resolveEventChannelRoute("CHAT_PRESENCE"))
+        assertEquals(RealtimeEventRoute.REALTIME, resolveEventChannelRoute("MEMBER_LABEL_UPDATE"))
     }
 
     @Test

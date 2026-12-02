@@ -12,7 +12,10 @@ use whatsapp_rust::waproto::whatsapp as wa;
 use crate::contacts_groups::{fetch_and_cache_avatar_if_needed, resolve_dm_chat_pair_local};
 use crate::jid_helpers::canonical_jid_str;
 use crate::meta_db::{clear_avatar_miss, get_contact_meta, list_contact_lid_pn_pairs, upsert_contact_meta};
-use crate::messaging::{format_call_record_body, normalize_message, NormalizedItem};
+use crate::messaging::{
+    clean_member_label, format_call_record_body, member_label_ts_ms, normalize_message,
+    NormalizedItem,
+};
 use crate::runtime::{now_millis, now_secs, BridgeRuntime};
 
 async fn resolve_chat_alt_jid(client: &Client, jid: &Jid) -> String {
@@ -1130,6 +1133,48 @@ async fn normalize_history_status_item(
     }
 }
 
+/// Group member labels from a history-sync conversation's member list (#403). This is how a
+/// new link learns the labels the official app already knows, without waiting for each member
+/// to send a message. Only members whose entry carries a label say anything about it.
+async fn history_member_labels(
+    participants: &[wa::GroupParticipant],
+    lid_to_pn: &HashMap<String, String>,
+    pn_to_lid: &HashMap<String, String>,
+    shared: Option<&whatsapp_rust_sqlite_storage::SharedSqlite>,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for p in participants {
+        let Some(ml) = p.member_label.as_option() else { continue };
+        let jid = canonical_jid_str(&p.user_jid);
+        if jid.is_empty() {
+            continue;
+        }
+        // Store the label under both ids (phone number and @lid) so the chat finds it whichever
+        // one a message arrives with. History member lists often use only the @lid.
+        let mut alt = lid_to_pn
+            .get(&jid)
+            .or_else(|| pn_to_lid.get(&jid))
+            .cloned()
+            .unwrap_or_default();
+        if alt.is_empty()
+            && let Some(sdb) = shared
+            && let Some(row) = get_contact_meta(sdb, &jid).await
+        {
+            alt = if jid.ends_with("@lid") { row.jid } else { row.lid };
+            if alt == jid {
+                alt.clear();
+            }
+        }
+        out.push(json!({
+            "memberJids": [jid, alt],
+            "label": clean_member_label(ml.label.as_deref().unwrap_or("")),
+            // No message time here; an unknown time never beats a known newer one.
+            "labelTsMs": member_label_ts_ms(ml.label_timestamp, 0),
+        }));
+    }
+    out
+}
+
 async fn process_history_sync(runtime: Arc<BridgeRuntime>, lazy: LazyHistorySync) {
     let sync_type = format!("{}", lazy.sync_type());
     let progress = lazy.progress().unwrap_or(0);
@@ -1247,6 +1292,17 @@ async fn process_history_sync(runtime: Arc<BridgeRuntime>, lazy: LazyHistorySync
         }
         if parsed_chat_jid.is_broadcast_list() {
             continue;
+        }
+        if parsed_chat_jid.is_group() {
+            let labels =
+                history_member_labels(&conv.participant, &lid_to_pn, &pn_to_lid, shared.as_ref())
+                    .await;
+            if !labels.is_empty() {
+                runtime.emit_json(
+                    "MEMBER_LABELS_SYNC",
+                    json!({ "groupJid": chat_jid, "labels": labels }),
+                );
+            }
         }
         let conv_eph = conv.ephemeral_expiration.unwrap_or(0);
         if conv_eph > 0 {
@@ -1624,4 +1680,44 @@ async fn process_history_sync(runtime: Arc<BridgeRuntime>, lazy: LazyHistorySync
             "isFinal": true,
         }),
     );
+}
+
+#[cfg(test)]
+mod member_label_tests {
+    use super::*;
+    use whatsapp_rust::waproto::protobuf::MessageField;
+
+    fn participant(jid: &str, label: Option<(&str, i64)>) -> wa::GroupParticipant {
+        let mut p = wa::GroupParticipant::default();
+        p.user_jid = jid.to_string();
+        if let Some((l, ts)) = label {
+            let mut ml = wa::MemberLabel::default();
+            ml.label = Some(l.to_string());
+            ml.label_timestamp = Some(ts);
+            p.member_label = MessageField::some(ml);
+        }
+        p
+    }
+
+    #[tokio::test]
+    async fn history_member_list_yields_labels_under_both_ids() {
+        let lid_to_pn: HashMap<String, String> =
+            [("111@lid".to_string(), "222@s.whatsapp.net".to_string())].into();
+        let pn_to_lid: HashMap<String, String> =
+            [("222@s.whatsapp.net".to_string(), "111@lid".to_string())].into();
+        let out = history_member_labels(
+            &[
+                participant("111@lid", Some(("Moderator", 1_700_000_000))),
+                participant("333@lid", None),
+            ],
+            &lid_to_pn,
+            &pn_to_lid,
+            None,
+        )
+        .await;
+        assert_eq!(out.len(), 1, "members without a label entry say nothing");
+        assert_eq!(out[0]["memberJids"], json!(["111@lid", "222@s.whatsapp.net"]));
+        assert_eq!(out[0]["label"], "Moderator");
+        assert_eq!(out[0]["labelTsMs"], 1_700_000_000_000_i64);
+    }
 }
