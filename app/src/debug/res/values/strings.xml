@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TEST BUILD ONLY (PR #444): shows a distinct name next to the normal app. Remove before merging. -->
+<resources>
+    <string name="app_name" translatable="false">Wupp 516 test</string>
+</resources>

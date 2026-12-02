@@ -94,6 +94,12 @@ android {
     }
 
     buildTypes {
+        // TEST BUILD ONLY (PR "#444"): installs next to the normal app instead of over it,
+        // since this debug build is not signed with the release key. Remove before merging.
+        debug {
+            applicationIdSuffix = ".test516"
+            versionNameSuffix = "-test516"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
