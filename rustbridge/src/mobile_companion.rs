@@ -536,6 +536,15 @@ mod tests {
                 .expect("pairing device props"),
         )
         .expect("decode pairing device props");
+        // Android sends md5(version) as lowercase hex, then base64-decodes that
+        // text (24 bytes), not the raw 16-byte digest (oxidezap/whatsapp-rust#2177).
+        let build_hash = payload
+            .device_pairing_data
+            .as_option()
+            .and_then(|data| data.build_hash.as_deref())
+            .expect("pairing build hash");
+        let build_hash_hex: String = build_hash.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(build_hash_hex, "f1b73d7b9eb675ed74d3bf36e7c7b5df86fbf7d6dcdf4d3a");
         // Shows as "Android (15)" in Linked devices, like the official app.
         assert_eq!(pairing_props.os.as_deref(), Some("15"));
         assert_eq!(
