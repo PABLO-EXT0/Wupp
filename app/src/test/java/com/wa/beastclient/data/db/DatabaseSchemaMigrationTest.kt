@@ -107,4 +107,35 @@ class DatabaseSchemaMigrationTest {
             executedSql
         )
     }
+
+    @Test
+    fun migration13To14AddsForwardedColumnsWithDefaults() {
+        val executedSql = mutableListOf<String>()
+        val db = Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java)
+        ) { _, method, args ->
+            if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
+                executedSql.add(args[0] as String)
+            }
+            when (method.returnType) {
+                Boolean::class.javaPrimitiveType -> false
+                Int::class.javaPrimitiveType -> 0
+                Long::class.javaPrimitiveType -> 0L
+                else -> null
+            }
+        } as SupportSQLiteDatabase
+
+        WaUiDatabase.MIGRATION_13_14.migrate(db)
+
+        assertEquals(13, WaUiDatabase.MIGRATION_13_14.startVersion)
+        assertEquals(14, WaUiDatabase.MIGRATION_13_14.endVersion)
+        assertEquals(
+            listOf(
+                "ALTER TABLE messages ADD COLUMN is_forwarded INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE messages ADD COLUMN forwarding_score INTEGER NOT NULL DEFAULT 0"
+            ),
+            executedSql
+        )
+    }
 }

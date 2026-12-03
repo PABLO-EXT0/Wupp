@@ -2146,4 +2146,8 @@
     <string name="interactive_code_copied">تم نسخ الرمز</string>
     <string name="interactive_download_picture">تنزيل الصورة</string>
     <string name="call_group_participant">مشارك</string>
+    <string name="chat_forwarded">معاد توجيهها</string>
+    <string name="chat_forwarded_many_times">معاد توجيهها مرات عديدة</string>
+    <string name="home_hide_forwarded_flag">إخفاء علامة إعادة التوجيه</string>
+    <string name="home_hide_forwarded_flag_info">عند التشغيل، تُرسل الرسائل التي تعيد توجيهها من Wupp كرسائل جديدة، فلا يرى المستلمون علامة \"معاد توجيهها\". عند الإيقاف، تظهر العلامة مثل واتساب.</string>
 </resources>

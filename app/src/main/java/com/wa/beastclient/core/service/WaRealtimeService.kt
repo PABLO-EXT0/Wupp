@@ -4076,7 +4076,9 @@ class WaRealtimeService : Service() {
             mentionsCsv = json.optString("mentionsCsv"),
             reactionSummary = json.optString("reactionSummary"),
             // A business message's buttons, list and cards (msgType INTERACTIVE).
-            interactiveJson = json.optJSONObject("interactive")?.toString().orEmpty()
+            interactiveJson = json.optJSONObject("interactive")?.toString().orEmpty(),
+            isForwarded = json.optBoolean("isForwarded", false),
+            forwardingScore = json.optInt("forwardingScore", 0).coerceAtLeast(0)
         ).withLinkPreview(
             applicationContext,
             LinkPreviewStore.fromBridgeJson(json.optJSONObject("linkPreview"))
@@ -6383,7 +6385,9 @@ class WaRealtimeService : Service() {
             requireLinkedSession: Boolean = false,
             allowUnsavedColdStart: Boolean = false,
             explicitMentionsCsv: String = "",
-            linkPreview: LinkPreviewData? = null
+            linkPreview: LinkPreviewData? = null,
+            /** Above 0 marks the message as forwarded this many times. */
+            forwardingScore: Int = 0
         ): Result<MessageEntity> = withContext(Dispatchers.IO) {
             runCatching {
                 val dao = WaUiDatabase.getInstance(context).waDao()
@@ -6568,7 +6572,9 @@ class WaRealtimeService : Service() {
             vcard: String,
             quoted: MessageEntity? = null,
             requireLinkedSession: Boolean = false,
-            allowUnsavedColdStart: Boolean = false
+            allowUnsavedColdStart: Boolean = false,
+            /** Above 0 marks the message as forwarded this many times. */
+            forwardingScore: Int = 0
         ): Result<MessageEntity> = withContext(Dispatchers.IO) {
             runCatching {
                 val dao = WaUiDatabase.getInstance(context).waDao()
@@ -6629,7 +6635,9 @@ class WaRealtimeService : Service() {
             url: String = "",
             quoted: MessageEntity? = null,
             requireLinkedSession: Boolean = false,
-            allowUnsavedColdStart: Boolean = false
+            allowUnsavedColdStart: Boolean = false,
+            /** Above 0 marks the message as forwarded this many times. */
+            forwardingScore: Int = 0
         ): Result<MessageEntity> = withContext(Dispatchers.IO) {
             runCatching {
                 val dao = WaUiDatabase.getInstance(context).waDao()
@@ -6800,6 +6808,13 @@ class WaRealtimeService : Service() {
             }
         }
 
+        /** The forward count a copy of [msg] gets: 0 for your own, not-yet-forwarded message. */
+        internal fun nextForwardingScore(msg: MessageEntity): Int = when {
+            msg.isForwarded -> msg.forwardingScore.coerceAtLeast(1) + 1
+            msg.isFromMe -> 0
+            else -> 1
+        }
+
         suspend fun forwardMessageToChats(
             context: Context,
             msg: MessageEntity,
@@ -6832,6 +6847,13 @@ class WaRealtimeService : Service() {
                     sourceFile
                 }
 
+                // Like WhatsApp: forwarding someone else's message (or one already forwarded) adds one
+                // to its forward count. "Hide Forwarded Flag" sends it as a new message instead.
+                val forwardingScore = if (StealthMatrixManager.config.value.hideForwardedFlag) {
+                    0
+                } else {
+                    nextForwardingScore(msg)
+                }
                 var forwardedCount = 0
                 var firstErr: Throwable? = null
                 targets.forEachIndexed { idx, targetJid ->
@@ -6842,7 +6864,8 @@ class WaRealtimeService : Service() {
                             chatJid = targetJid,
                             text = msg.body.trim(),
                             quoted = null,
-                            ghostMentionEveryone = false
+                            ghostMentionEveryone = false,
+                            forwardingScore = forwardingScore
                         ).map { Unit }
                         "CONTACT" -> {
                             val bodyLines = msg.body.trim().lines()
@@ -6855,7 +6878,8 @@ class WaRealtimeService : Service() {
                                 displayName = name,
                                 phoneNumber = phone,
                                 vcard = vcard,
-                                quoted = null
+                                quoted = null,
+                                forwardingScore = forwardingScore
                             ).map { Unit }
                         }
                         "LOCATION" -> {
@@ -6868,7 +6892,8 @@ class WaRealtimeService : Service() {
                                     longitude = parsedLoc.longitude,
                                     name = parsedLoc.title,
                                     address = parsedLoc.address,
-                                    quoted = null
+                                    quoted = null,
+                                    forwardingScore = forwardingScore
                                 ).map { Unit }
                             } else {
                                 sendTextMessage(
@@ -6876,7 +6901,8 @@ class WaRealtimeService : Service() {
                                     chatJid = targetJid,
                                     text = msg.body.trim(),
                                     quoted = null,
-                                    ghostMentionEveryone = false
+                                    ghostMentionEveryone = false,
+                                    forwardingScore = forwardingScore
                                 ).map { Unit }
                             }
                         }
@@ -6888,7 +6914,8 @@ class WaRealtimeService : Service() {
                             caption = "",
                             qualityMode = OutboundQualityMode.STICKER,
                             isVoiceNote = false,
-                            durationSec = 0
+                            durationSec = 0,
+                            forwardingScore = forwardingScore
                         ).map { Unit }
                         "PTT", "AUDIO" -> sendMediaMessage(
                             context = context,
@@ -6898,7 +6925,8 @@ class WaRealtimeService : Service() {
                             caption = "",
                             qualityMode = OutboundQualityMode.ORIGINAL,
                             isVoiceNote = (upper == "PTT"),
-                            durationSec = msg.durationSec
+                            durationSec = msg.durationSec,
+                            forwardingScore = forwardingScore
                         ).map { Unit }
                         "IMAGE" -> sendMediaMessage(
                             context = context,
@@ -6908,7 +6936,8 @@ class WaRealtimeService : Service() {
                             caption = msg.body,
                             qualityMode = OutboundQualityMode.STANDARD,
                             isVoiceNote = false,
-                            durationSec = 0
+                            durationSec = 0,
+                            forwardingScore = forwardingScore
                         ).map { Unit }
                         "VIDEO" -> sendMediaMessage(
                             context = context,
@@ -6918,7 +6947,8 @@ class WaRealtimeService : Service() {
                             caption = msg.body,
                             qualityMode = OutboundQualityMode.STANDARD,
                             isVoiceNote = false,
-                            durationSec = msg.durationSec
+                            durationSec = msg.durationSec,
+                            forwardingScore = forwardingScore
                         ).map { Unit }
                         else -> sendMediaMessage(
                             context = context,
@@ -6928,7 +6958,8 @@ class WaRealtimeService : Service() {
                             caption = com.wa.beastclient.ui.components.resolveDocumentCaptionLine(msg.body),
                             qualityMode = OutboundQualityMode.ORIGINAL,
                             isVoiceNote = false,
-                            durationSec = 0
+                            durationSec = 0,
+                            forwardingScore = forwardingScore
                         ).map { Unit }
                     }
                     res.onSuccess { forwardedCount++ }
@@ -6955,7 +6986,9 @@ class WaRealtimeService : Service() {
             waveformCsvOverride: String = "",
             allowUnsavedColdStart: Boolean = false,
             forceDocument: Boolean = false,
-            quoted: MessageEntity? = null
+            quoted: MessageEntity? = null,
+            /** Above 0 marks the message as forwarded this many times. */
+            forwardingScore: Int = 0
         ): Result<MessageEntity> = withContext(Dispatchers.IO) {
             runCatching {
                 val dao = WaUiDatabase.getInstance(context).waDao()

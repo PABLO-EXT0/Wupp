@@ -98,6 +98,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
+import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Restore
@@ -7573,6 +7574,19 @@ private fun ToolsVaultTab(
                             },
                             onCheckedChange = {
                                 viewModel.updateGlobalStealth { c -> c.copy(disappearingImmunity = it) }
+                            }
+                        )
+                        ExpressiveSegmentedSwitchRow(
+                            icon = Icons.AutoMirrored.Rounded.Forward,
+                            title = appString(R.string.home_hide_forwarded_flag),
+                            checked = stealth.hideForwardedFlag,
+                            position = ExpressiveSegmentPosition.MIDDLE,
+                            onInfoClick = {
+                                infoDialogContent = appString(R.string.home_hide_forwarded_flag) to
+                                    appString(R.string.home_hide_forwarded_flag_info)
+                            },
+                            onCheckedChange = {
+                                viewModel.updateGlobalStealth { c -> c.copy(hideForwardedFlag = it) }
                             }
                         )
                         ExpressiveSegmentedSwitchRow(

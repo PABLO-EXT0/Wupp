@@ -162,6 +162,7 @@ object Whatsbridge {
         ghostTyping: Boolean,
         linkPreviewJson: String = "",
         messageId: String = ""
+        forwardingScore: Int = 0
     ): String = nativeSendTextMessage(
         chatJid,
         text,
@@ -172,6 +173,7 @@ object Whatsbridge {
         ghostTyping,
         linkPreviewJson,
         messageId
+        forwardingScore
     ).orEmpty()
 
     /** Sends a poll (#443). [optionsJson] is a JSON array of option names. Returns the message id. */
@@ -196,6 +198,7 @@ object Whatsbridge {
         quotedSender: String = "",
         quotedBody: String = "",
         messageId: String = ""
+        forwardingScore: Int = 0
     ): String = nativeSendContactMessage(
         chatJid,
         displayName,
@@ -204,6 +207,7 @@ object Whatsbridge {
         quotedSender,
         quotedBody,
         messageId
+        forwardingScore
     ).orEmpty()
 
     @JvmStatic
@@ -218,6 +222,7 @@ object Whatsbridge {
         quotedSender: String = "",
         quotedBody: String = "",
         messageId: String = ""
+        forwardingScore: Int = 0
     ): String = nativeSendLocationMessage(
         chatJid,
         latitude,
@@ -229,6 +234,7 @@ object Whatsbridge {
         quotedSender,
         quotedBody,
         messageId
+        forwardingScore
     ).orEmpty()
 
     @JvmStatic
@@ -245,6 +251,7 @@ object Whatsbridge {
         quotedSender: String = "",
         quotedBody: String = "",
         messageId: String = ""
+        forwardingScore: Int = 0
     ): String = nativeSendMediaMessage(
         chatJid,
         filePath,
@@ -258,6 +265,7 @@ object Whatsbridge {
         quotedSender,
         quotedBody,
         messageId
+        forwardingScore
     ).orEmpty()
 
     @JvmStatic
@@ -550,6 +558,7 @@ object Whatsbridge {
         ghostTyping: Boolean,
         linkPreviewJson: String,
         messageId: String
+        forwardingScore: Int
     ): String?
     private external fun nativeSendPoll(chatJid: String, question: String, optionsJson: String, multipleAnswers: Boolean): String?
     private external fun nativeVotePoll(pollId: String, optionsJson: String): String?
@@ -563,6 +572,7 @@ object Whatsbridge {
         quotedSender: String,
         quotedBody: String,
         messageId: String
+        forwardingScore: Int
     ): String?
 
     private external fun nativeSendLocationMessage(
@@ -576,6 +586,7 @@ object Whatsbridge {
         quotedSender: String,
         quotedBody: String,
         messageId: String
+        forwardingScore: Int
     ): String?
     private external fun nativeSendMediaMessage(
         chatJid: String,
@@ -590,6 +601,7 @@ object Whatsbridge {
         quotedSender: String,
         quotedBody: String,
         messageId: String
+        forwardingScore: Int
     ): String?
     private external fun nativeSendGifMessage(
         chatJid: String,

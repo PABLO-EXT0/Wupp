@@ -198,6 +198,8 @@ data class GlobalStealthConfig(
     val hideTypingRecording: Boolean = true,
     val antiDeleteEnabled: Boolean = true,
     val disappearingImmunity: Boolean = true,
+    /** Messages forwarded from Wupp go out as new messages, without WhatsApp's "Forwarded" label. */
+    val hideForwardedFlag: Boolean = false,
     val themeMode: WuppThemeMode = WuppThemeMode.AMOLED,
     val accentColor: WuppAccentColor = WuppAccentColor.DEFAULT,
     val useSystemFont: Boolean = false,
@@ -407,6 +409,7 @@ object StealthMatrixManager {
     private const val KEY_ANTI_DELETE = "anti_delete_enabled"
     private const val KEY_GHOST_GUARD_PROMPT = "ghost_outbound_guard_prompt"
     private const val KEY_DISAPPEARING_IMMUNITY = "disappearing_immunity"
+    private const val KEY_HIDE_FORWARDED_FLAG = "hide_forwarded_flag"
     private const val KEY_DARK_THEME = "dark_theme"
     private const val KEY_THEME_MODE = "app_theme_mode"
     private const val KEY_ACCENT_COLOR = "app_accent_color"
@@ -577,6 +580,7 @@ object StealthMatrixManager {
             antiDeleteEnabled = prefs.getBoolean(KEY_ANTI_DELETE, true),
             ghostOutboundGuardPrompt = prefs.getBoolean(KEY_GHOST_GUARD_PROMPT, false),
             disappearingImmunity = prefs.getBoolean(KEY_DISAPPEARING_IMMUNITY, true),
+            hideForwardedFlag = prefs.getBoolean(KEY_HIDE_FORWARDED_FLAG, false),
             themeMode = WuppThemeMode.fromStorageKey(
                 prefs.getString(KEY_THEME_MODE, null),
                 prefs.getBoolean(KEY_DARK_THEME, true)
@@ -700,6 +704,7 @@ object StealthMatrixManager {
                 .putBoolean(KEY_ANTI_DELETE, updated.antiDeleteEnabled)
                 .putBoolean(KEY_GHOST_GUARD_PROMPT, updated.ghostOutboundGuardPrompt)
                 .putBoolean(KEY_DISAPPEARING_IMMUNITY, updated.disappearingImmunity)
+                .putBoolean(KEY_HIDE_FORWARDED_FLAG, updated.hideForwardedFlag)
                 .putString(KEY_THEME_MODE, updated.themeMode.storageKey)
                 .putString(KEY_ACCENT_COLOR, updated.accentColor.storageKey)
                 .putBoolean(

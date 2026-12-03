@@ -194,7 +194,13 @@ data class MessageEntity(
      * JSON; empty for every other message. See [com.wa.beastclient.ui.components.parseInteractiveCard].
      */
     @ColumnInfo(name = "interactive_json", defaultValue = "")
-    val interactiveJson: String = ""
+    val interactiveJson: String = "",
+    /** WhatsApp marked this message as forwarded. */
+    @ColumnInfo(name = "is_forwarded", defaultValue = "0")
+    val isForwarded: Boolean = false,
+    /** How many times it was forwarded; 5 or more shows "Forwarded many times". */
+    @ColumnInfo(name = "forwarding_score", defaultValue = "0")
+    val forwardingScore: Int = 0
 )
 
 @Fts4(contentEntity = MessageEntity::class)

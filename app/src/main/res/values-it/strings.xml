@@ -2160,4 +2160,8 @@
     <string name="interactive_code_copied">Codice copiato</string>
     <string name="interactive_download_picture">Scarica immagine</string>
     <string name="call_group_participant">Partecipante</string>
+    <string name="chat_forwarded">Inoltrato</string>
+    <string name="chat_forwarded_many_times">Inoltrato molte volte</string>
+    <string name="home_hide_forwarded_flag">Nascondi etichetta Inoltrato</string>
+    <string name="home_hide_forwarded_flag_info">Se attivo, i messaggi che inoltri da Wupp vengono inviati come nuovi messaggi e chi li riceve non vede \"Inoltrato\". Se disattivo, mostrano \"Inoltrato\", come su WhatsApp.</string>
 </resources>

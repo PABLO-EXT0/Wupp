@@ -7119,6 +7119,18 @@ private fun MessageBubbleRow(
                     }
                 }
 
+                // "Forwarded" above the message, like WhatsApp; 5 forwards or more reads "Forwarded many times".
+                if (msg.isForwarded && !msg.isDeletedBySender) {
+                    ForwardedLabel(
+                        manyTimes = msg.forwardingScore >= FORWARDED_MANY_TIMES_SCORE,
+                        modifier = when {
+                            isMediaCard -> Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            isDocCard -> Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
+                            else -> Modifier.padding(top = 1.dp, bottom = 4.dp)
+                        }
+                    )
+                }
+
                 // Quoted Context Banner with full-height accent bar + media glyph + 50dp square thumbnail
                 if (!msg.quotedId.isNullOrBlank()) {
                     val rawQuoted = msg.quotedSender.orEmpty()
@@ -8207,6 +8219,38 @@ private fun MessageBubbleRow(
                 )
             }
         }
+    }
+}
+
+/** WhatsApp shows "Forwarded many times" from this forward count on. */
+internal const val FORWARDED_MANY_TIMES_SCORE = 5
+
+@Composable
+private fun ForwardedLabel(manyTimes: Boolean, modifier: Modifier = Modifier) {
+    val colors = LocalWaColors.current
+    // A bit brighter than secondary text, on a soft rounded background, so it reads at a glance.
+    val tint = androidx.compose.ui.graphics.lerp(colors.textSecondary, colors.textPrimary, 0.35f)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(WuppRadius.Small))
+            .background(colors.textPrimary.copy(alpha = 0.08f))
+            .padding(start = 6.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.Forward,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = stringResource(if (manyTimes) R.string.chat_forwarded_many_times else R.string.chat_forwarded),
+            color = tint,
+            fontSize = WuppTextSize.BodySmall,
+            fontStyle = FontStyle.Italic,
+            maxLines = 1
+        )
     }
 }
 
