@@ -101,6 +101,10 @@ android {
         // Test build for the 516 work: new links go straight to the Android QR, with no
         // standard (Web) linking. Release builds keep standard linking.
         debug {
+            // TEST BUILD (PR "#539"): its own package, so it installs next to the normal app
+            // instead of over it. Remove before merging.
+            applicationIdSuffix = ".test516"
+            versionNameSuffix = "-test516"
             buildConfigField("boolean", "ANDROID_COMPANION_MODE", "true")
             buildConfigField("boolean", "ANDROID_LINK_ONLY", "true")
         }
