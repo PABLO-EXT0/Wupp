@@ -1,5 +1,6 @@
 package com.wa.beastclient.ui.screens
 
+import com.wa.beastclient.core.service.WaRealtimeService
 import com.wa.beastclient.core.i18n.appString
 
 import android.graphics.Bitmap
@@ -322,15 +323,18 @@ fun LinkDeviceScreen(
                             maxLines = 1
                         )
                     }
-                    TextButton(
-                        enabled = !isSwitchingAccount,
-                        onClick = { onSelectAndroidCompanion(false) }
-                    ) {
-                        Text(
-                            text = appString(R.string.link_device_cancel_and_use_standard_linking),
-                            color = colors.textSecondary,
-                            fontSize = WuppTextSize.Label
-                        )
+                    // Android-only test builds have no standard linking to fall back to.
+                    if (!WaRealtimeService.isAndroidLinkOnly) {
+                        TextButton(
+                            enabled = !isSwitchingAccount,
+                            onClick = { onSelectAndroidCompanion(false) }
+                        ) {
+                            Text(
+                                text = appString(R.string.link_device_cancel_and_use_standard_linking),
+                                color = colors.textSecondary,
+                                fontSize = WuppTextSize.Label
+                            )
+                        }
                     }
                 }
             }

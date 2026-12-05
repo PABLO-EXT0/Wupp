@@ -7536,7 +7536,8 @@ private fun ToolsVaultTab(
                         // so anyone already using it can switch back to standard linking.
                         if (WaRealtimeService.shouldShowViewOnceModeToggle(
                                 available = WaRealtimeService.isAndroidCompanionModeAvailable,
-                                currentlyOn = bridgeStatus.isAndroidCompanion
+                                currentlyOn = bridgeStatus.isAndroidCompanion,
+                                androidLinkOnly = WaRealtimeService.isAndroidLinkOnly
                             )
                         ) {
                             ExpressiveSegmentedSwitchRow(

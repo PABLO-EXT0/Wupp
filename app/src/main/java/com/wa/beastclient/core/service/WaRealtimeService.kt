@@ -1346,8 +1346,24 @@ class WaRealtimeService : Service() {
             terminalSyncHalted = false
             rateLimitedUntilElapsedMs = 0L
             val dataRoot = activeBridgeDataDir(applicationContext)
+            val hasSession = File(dataRoot, "wa_rust.db").exists()
+            if (shouldSwitchUnlinkedToAndroid(
+                    androidLinkOnly = isAndroidLinkOnly,
+                    loggedIn = hasSession,
+                    androidMode = isAndroidCompanionEnabled(applicationContext),
+                    migrationPending = pendingViewOnceMigration != null
+                )
+            ) {
+                // No session yet: start this link as Android, without a standard QR first.
+                writeAndroidCompanionConfigFile(applicationContext, dataRoot, enableViewOnce = true, preservePhoneId = true)
+                com.wa.beastclient.core.logging.AppLogManager.log(
+                    "INFO",
+                    "ConnectionMode",
+                    "[DIAG] Android-only test build: new link starts in View Once (Android) mode"
+                )
+            }
             val androidMode = refreshAndroidCompanionConfigIfEnabled(dataRoot)
-            if (androidMode && !File(dataRoot, "wa_rust.db").exists()) {
+            if (androidMode && !hasSession) {
                 // Unlinked in View Once mode: don't open a new pairing connection while paused.
                 viewOnceLinkPausedMessage(applicationContext)?.let { paused ->
                     _bridgeStatus.value = _bridgeStatus.value.copy(
@@ -1527,6 +1543,22 @@ class WaRealtimeService : Service() {
                 _bridgeStatus.value = resolved
                 if (pendingViewOnceMigration == null && resolved.isLoggedIn && resolved.ownJid.isNotBlank()) {
                     AccountManager.updateActiveIdentity(applicationContext, ownJid = resolved.ownJid)
+                }
+                // An unlinked standard session left from before (it has a database, so the
+                // switch at start didn't apply): move it to Android linking too.
+                if (shouldSwitchUnlinkedToAndroid(
+                        androidLinkOnly = isAndroidLinkOnly,
+                        loggedIn = resolved.isLoggedIn || nativeLoggedIn,
+                        androidMode = isAndroid,
+                        migrationPending = pendingViewOnceMigration != null
+                    )
+                ) {
+                    serviceScope.launch {
+                        setAccountConnectionMode(applicationContext, androidCompanion = true)
+                            .onFailure { err ->
+                                _bridgeStatus.value = _bridgeStatus.value.copy(latestQrCode = null, lastError = err.message)
+                            }
+                    }
                 }
             }
             "QR" -> {
@@ -4439,9 +4471,31 @@ class WaRealtimeService : Service() {
         val isAndroidCompanionModeAvailable: Boolean
             get() = BuildConfig.ANDROID_COMPANION_MODE
 
-        /** Settings shows the View Once switch in test builds, or anywhere it's on (to turn it off). */
-        internal fun shouldShowViewOnceModeToggle(available: Boolean, currentlyOn: Boolean): Boolean =
-            available || currentlyOn
+        /**
+         * Test builds link as Android straight away: no Settings step, and no standard (Web)
+         * linking for new links.
+         */
+        val isAndroidLinkOnly: Boolean
+            get() = BuildConfig.ANDROID_LINK_ONLY
+
+        /**
+         * Settings shows the View Once switch in test builds, or anywhere it's on (to turn it off).
+         * When linking is Android-only, it only shows for an account still linked the standard way,
+         * so it can move to Android.
+         */
+        internal fun shouldShowViewOnceModeToggle(
+            available: Boolean,
+            currentlyOn: Boolean,
+            androidLinkOnly: Boolean = false
+        ): Boolean = if (androidLinkOnly) !currentlyOn else available || currentlyOn
+
+        /** Whether an unlinked account should be moved to Android linking before it shows a QR. */
+        internal fun shouldSwitchUnlinkedToAndroid(
+            androidLinkOnly: Boolean,
+            loggedIn: Boolean,
+            androidMode: Boolean,
+            migrationPending: Boolean
+        ): Boolean = androidLinkOnly && !loggedIn && !androidMode && !migrationPending
 
         internal fun canTurnOnViewOnceMode(available: Boolean): Boolean = available
 
@@ -4453,7 +4507,11 @@ class WaRealtimeService : Service() {
             val until = ViewOnceLinkGuard.pausedUntil(context)
             if (until == 0L) return null
             val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(until))
-            return appString(R.string.wa_realtime_view_once_link_paused_until, time)
+            return if (isAndroidLinkOnly) {
+                appString(R.string.wa_realtime_android_link_paused_until, time)
+            } else {
+                appString(R.string.wa_realtime_view_once_link_paused_until, time)
+            }
         }
 
         suspend fun setAccountConnectionMode(

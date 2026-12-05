@@ -27,4 +27,25 @@ class ViewOnceModeAvailabilityTest {
         assertFalse(WaRealtimeService.canTurnOnViewOnceMode(available = false))
         assertTrue(WaRealtimeService.canTurnOnViewOnceMode(available = true))
     }
+
+    @Test
+    fun testBuildsLinkAsAndroidOnly() {
+        assertEquals(BuildConfig.DEBUG, WaRealtimeService.isAndroidLinkOnly)
+    }
+
+    @Test
+    fun androidOnlyBuildsShowTheSwitchOnlyToMoveAStandardAccount() {
+        assertTrue(WaRealtimeService.shouldShowViewOnceModeToggle(available = true, currentlyOn = false, androidLinkOnly = true))
+        assertFalse(WaRealtimeService.shouldShowViewOnceModeToggle(available = true, currentlyOn = true, androidLinkOnly = true))
+    }
+
+    @Test
+    fun onlyUnlinkedStandardSessionsMoveToAndroid() {
+        assertTrue(WaRealtimeService.shouldSwitchUnlinkedToAndroid(androidLinkOnly = true, loggedIn = false, androidMode = false, migrationPending = false))
+        assertFalse(WaRealtimeService.shouldSwitchUnlinkedToAndroid(androidLinkOnly = false, loggedIn = false, androidMode = false, migrationPending = false))
+        // A linked account is never switched or wiped on its own.
+        assertFalse(WaRealtimeService.shouldSwitchUnlinkedToAndroid(androidLinkOnly = true, loggedIn = true, androidMode = false, migrationPending = false))
+        assertFalse(WaRealtimeService.shouldSwitchUnlinkedToAndroid(androidLinkOnly = true, loggedIn = false, androidMode = true, migrationPending = false))
+        assertFalse(WaRealtimeService.shouldSwitchUnlinkedToAndroid(androidLinkOnly = true, loggedIn = false, androidMode = false, migrationPending = true))
+    }
 }
