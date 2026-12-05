@@ -1044,6 +1044,13 @@ class WaRealtimeService : Service() {
                     }
                     return@launch
                 }
+                if (!loggedIn && isAndroidCompanionEnabled(applicationContext)) {
+                    val paused = viewOnceLinkPausedMessage(applicationContext)
+                    if (paused != null) {
+                        _bridgeStatus.value = _bridgeStatus.value.copy(latestQrCode = null, lastError = paused)
+                        return@launch
+                    }
+                }
                 if (!loggedIn) {
                     terminalSyncHalted = false
                     _bridgeStatus.value = _bridgeStatus.value.copy(
@@ -1340,6 +1347,20 @@ class WaRealtimeService : Service() {
             rateLimitedUntilElapsedMs = 0L
             val dataRoot = activeBridgeDataDir(applicationContext)
             val androidMode = refreshAndroidCompanionConfigIfEnabled(dataRoot)
+            if (androidMode && !File(dataRoot, "wa_rust.db").exists()) {
+                // Unlinked in View Once mode: don't open a new pairing connection while paused.
+                viewOnceLinkPausedMessage(applicationContext)?.let { paused ->
+                    _bridgeStatus.value = _bridgeStatus.value.copy(
+                        engineReady = true,
+                        isLoggedIn = false,
+                        connectionState = "LOGGED_OUT",
+                        latestQrCode = null,
+                        lastError = paused,
+                        isAndroidCompanion = true
+                    )
+                    return
+                }
+            }
             Whatsbridge.initClient(dataRoot.absolutePath, callback)
             Whatsbridge.setGhostPresence(effectiveGhostPresence(StealthMatrixManager.config.value.ghostPresence, AppVisibilityTracker.isAnyScreenVisible))
             syncAutoDownloadPolicy(applicationContext)
@@ -1598,8 +1619,22 @@ class WaRealtimeService : Service() {
                     keepingPairFinish -> "PAIRED"
                     else -> st
                 }
+                if (st == "LOGGED_OUT" && code.trim() == "516" && isAndroidCompanionEnabled(applicationContext)) {
+                    ViewOnceLinkGuard.recordRefusal(applicationContext)
+                    com.wa.beastclient.core.logging.AppLogManager.log(
+                        "WARN",
+                        "ViewOnceMode",
+                        "[DIAG] View Once link refused with 516; pausing View Once linking for ${ViewOnceLinkGuard.PAUSE_MS / 3_600_000L} h"
+                    )
+                } else if (st == "CONNECTED" && isAndroidCompanionEnabled(applicationContext)) {
+                    ViewOnceLinkGuard.clear(applicationContext)
+                }
                 val errSummary = when (st) {
-                    "LOGGED_OUT" -> formatLoggedOutErrorSummary(code, reason)
+                    "LOGGED_OUT" -> (if (code.trim() == "516" && isAndroidCompanionEnabled(applicationContext)) {
+                        viewOnceLinkPausedMessage(applicationContext)
+                    } else {
+                        null
+                    }) ?: formatLoggedOutErrorSummary(code, reason)
                     "TEMPORARY_BAN" -> appString(R.string.wa_realtime_temporary_ban, reason)
                     "CLIENT_OUTDATED" -> appString(R.string.wa_realtime_update_required_405_clientoutdated)
                     "RATE_LIMITED" -> appString(R.string.wa_realtime_rate_limited_cooling_down, reason)
@@ -4410,6 +4445,17 @@ class WaRealtimeService : Service() {
 
         internal fun canTurnOnViewOnceMode(available: Boolean): Boolean = available
 
+        /**
+         * The message to show while View Once linking is paused after WhatsApp refused it
+         * ([ViewOnceLinkGuard]), or null when it isn't paused.
+         */
+        internal fun viewOnceLinkPausedMessage(context: Context): String? {
+            val until = ViewOnceLinkGuard.pausedUntil(context)
+            if (until == 0L) return null
+            val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(until))
+            return appString(R.string.wa_realtime_view_once_link_paused_until, time)
+        }
+
         suspend fun setAccountConnectionMode(
             context: Context,
             androidCompanion: Boolean
@@ -4424,6 +4470,9 @@ class WaRealtimeService : Service() {
                     }
                     check(!androidCompanion || canTurnOnViewOnceMode(isAndroidCompanionModeAvailable)) {
                         appString(R.string.wa_realtime_view_once_mode_test_builds_only)
+                    }
+                    if (androidCompanion) {
+                        viewOnceLinkPausedMessage(appCtx)?.let { error(it) }
                     }
                     val alreadyLoggedIn = _bridgeStatus.value.isLoggedIn ||
                         runCatching { Whatsbridge.isLoggedIn() }.getOrDefault(false)
@@ -4496,6 +4545,11 @@ class WaRealtimeService : Service() {
                 return@withContext Result.failure(
                     IllegalStateException(appString(R.string.wa_realtime_view_once_mode_test_builds_only))
                 )
+            }
+            if (enableViewOnce) {
+                viewOnceLinkPausedMessage(appCtx)?.let {
+                    return@withContext Result.failure(IllegalStateException(it))
+                }
             }
             if (!accountSwitchInFlight.compareAndSet(false, true)) {
                 return@withContext Result.failure(IllegalStateException(appString(R.string.wa_realtime_another_session_change_is_already_in)))
