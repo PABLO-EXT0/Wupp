@@ -22,7 +22,7 @@ rand = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.50", features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
-whatsapp-rust = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev = "c00c63ce37e1dab98408f3a5532e40f6011f0849", default-features = false, features = [
+whatsapp-rust = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev = "0e65204af672c452376cb07b68b1a097c3c68786", default-features = false, features = [
     "sqlite-storage-bundled",
     "tokio-transport",
     "tokio-native",
@@ -33,7 +33,7 @@ whatsapp-rust = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev 
     "voip-encoded",
     "voip-relay-native",
 ] }
-whatsapp-rust-sqlite-storage = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev = "c00c63ce37e1dab98408f3a5532e40f6011f0849", default-features = false, features = [
+whatsapp-rust-sqlite-storage = { git = "https://github.com/hanzalaramz/whatsapp-rust.git", rev = "0e65204af672c452376cb07b68b1a097c3c68786", default-features = false, features = [
     "bundled-sqlite",
     "mobile",
     "instance-clock",
