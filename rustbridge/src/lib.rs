@@ -7,6 +7,7 @@ mod jni_api;
 mod messaging;
 mod meta_db;
 mod mobile_companion;
+mod pair_trace;
 mod polls;
 mod runtime;
 mod scheduled;

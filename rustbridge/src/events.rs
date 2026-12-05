@@ -33,6 +33,20 @@ async fn resolve_chat_alt_jid(client: &Client, jid: &Jid) -> String {
 
 /// Translates `whatsapp-rust` SDK events into Wupp's JSON event stream.
 pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, client: Arc<Client>) {
+    // 516 investigation: these only arrive while a pairing trace holds its leases.
+    match &*event {
+        Event::RawNode(node) => {
+            crate::pair_trace::on_received(node.get());
+            return;
+        }
+        Event::SentFrame(frame) => {
+            crate::pair_trace::on_sent(&frame.plaintext);
+            return;
+        }
+        Event::Connected(_) => crate::pair_trace::stop("connected"),
+        Event::LoggedOut(_) => crate::pair_trace::stop("logged_out"),
+        _ => {}
+    }
     if runtime.shutting_down.load(Ordering::Acquire) || !runtime.is_current_client(&client) {
         return;
     }

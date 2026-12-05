@@ -49,6 +49,7 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
     let use_android_http = android_companion.is_some() && runtime.has_http_bridge_class();
     let rt_events = Arc::clone(&runtime);
     let mut prepare_outcome: Option<CompanionPrepareOutcome> = None;
+    let mut companion_session: Option<Arc<whatsapp_rust::MobileCompanionSession>> = None;
 
     let bot = if let Some(ref cfg) = android_companion {
         let clock: Arc<dyn Clock> = Arc::new(GlobalClock);
@@ -60,6 +61,7 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
         let (session, outcome) =
             prepare_mobile_companion_session(Arc::clone(&backend), cfg, &*clock).await?;
         prepare_outcome = Some(outcome);
+        companion_session = Some(Arc::clone(&session));
 
         let clocked_runtime: Arc<dyn Runtime> = Arc::new(ClockedRuntime::new(
             Arc::new(TokioRuntime),
@@ -144,6 +146,18 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
     let is_logged_in = snap.pn.is_some() || snap.lid.is_some();
     let device_slot = snap.pn.as_ref().map(|j| j.device).unwrap_or(0);
     let is_android_mode = android_companion.is_some();
+    // 516 investigation: trace the pairing connection of a new native link (local log only).
+    if let Some(session) = companion_session.as_ref().filter(|_| !is_logged_in) {
+        crate::pair_trace::start(&client);
+        match session
+            .encode_payload(&snap)
+            .ok()
+            .and_then(|bytes| whatsapp_rust::waproto::codec::client_payload_decode(&bytes).ok())
+        {
+            Some(payload) => crate::pair_trace::log_payload(&payload),
+            None => runtime.emit_log("[PAIRTRACE] hello=unavailable"),
+        }
+    }
     if let Some(ref cfg) = android_companion {
         let app_ver_str = cfg.app_version_string();
         *runtime
