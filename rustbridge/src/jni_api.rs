@@ -251,6 +251,11 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeGenerate
     new_jstr(&mut env, &messaging::generate_message_id(&rt))
 }
 
+/// The app passes a negative forward count for a message that isn't a forward.
+fn forward_score(value: jint) -> Option<u32> {
+    u32::try_from(value).ok()
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendTextMessage<'a>(
     mut env: JNIEnv<'a>,
@@ -288,7 +293,7 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendText
         ghost_typing != JNI_FALSE,
         &lp,
         &mid,
-        forwarding_score.max(0) as u32,
+        forward_score(forwarding_score),
     )) {
         Ok(id) => new_jstr(&mut env, &id),
         Err(e) => {
@@ -396,7 +401,7 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendCont
         &qs,
         &qb,
         &mid,
-        forwarding_score.max(0) as u32,
+        forward_score(forwarding_score),
     )) {
         Ok(id) => new_jstr(&mut env, &id),
         Err(e) => {
@@ -445,7 +450,7 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendLoca
         &qs,
         &qb,
         &mid,
-        forwarding_score.max(0) as u32,
+        forward_score(forwarding_score),
     )) {
         Ok(id) => new_jstr(&mut env, &id),
         Err(e) => {
@@ -472,6 +477,7 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendMedi
     quoted_body: JString<'a>,
     message_id: JString<'a>,
     forwarding_score: jint,
+    reuse_media_id: JString<'a>,
 ) -> jstring {
     let c = jstr(&mut env, &chat_jid);
     let fp = jstr(&mut env, &file_path);
@@ -483,6 +489,7 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendMedi
     let qs = jstr(&mut env, &quoted_sender);
     let qb = jstr(&mut env, &quoted_body);
     let mid = jstr(&mut env, &message_id);
+    let reuse = jstr(&mut env, &reuse_media_id);
     let Some(rt) = get_rt(&mut env) else {
         return std::ptr::null_mut();
     };
@@ -501,7 +508,8 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendMedi
         &qs,
         &qb,
         &mid,
-        forwarding_score.max(0) as u32,
+        forward_score(forwarding_score),
+        &reuse,
     )) {
         Ok(id) => new_jstr(&mut env, &id),
         Err(e) => {
@@ -541,7 +549,8 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendGifM
         "",
         "",
         "",
-        0,
+        None,
+        "",
     )) {
         Ok(id) => new_jstr(&mut env, &id),
         Err(e) => {

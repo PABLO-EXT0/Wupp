@@ -2260,6 +2260,7 @@
     <string name="call_group_participant">Participant</string>
     <string name="chat_forwarded">Forwarded</string>
     <string name="chat_forwarded_many_times">Forwarded many times</string>
+    <string name="forward_many_times_one_chat">Forwarded many times, so it can go to one chat at a time.</string>
     <string name="home_hide_forwarded_flag">Hide Forwarded Flag</string>
     <string name="home_hide_forwarded_flag_info">When on, messages you forward from Wupp are sent as new messages, so the people who get them don\'t see \"Forwarded\". When off, they show \"Forwarded\", like WhatsApp.</string>
 </resources>

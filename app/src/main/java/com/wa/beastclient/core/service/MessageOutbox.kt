@@ -42,7 +42,9 @@ sealed class OutboxSend {
         val quotedBody: String = "",
         val mentionsCsv: String = "",
         val ghostTyping: Boolean = false,
-        val linkPreviewJson: String = ""
+        val linkPreviewJson: String = "",
+        /** Forward count, or [Whatsbridge.NOT_FORWARDED]. */
+        val forwardingScore: Int = Whatsbridge.NOT_FORWARDED
     ) : OutboxSend() {
         override val kind = KIND_TEXT
     }
@@ -53,7 +55,8 @@ sealed class OutboxSend {
         val vcard: String,
         val quotedId: String = "",
         val quotedSender: String = "",
-        val quotedBody: String = ""
+        val quotedBody: String = "",
+        val forwardingScore: Int = Whatsbridge.NOT_FORWARDED
     ) : OutboxSend() {
         override val kind = KIND_CONTACT
     }
@@ -67,7 +70,8 @@ sealed class OutboxSend {
         val url: String = "",
         val quotedId: String = "",
         val quotedSender: String = "",
-        val quotedBody: String = ""
+        val quotedBody: String = "",
+        val forwardingScore: Int = Whatsbridge.NOT_FORWARDED
     ) : OutboxSend() {
         override val kind = KIND_LOCATION
     }
@@ -87,7 +91,10 @@ sealed class OutboxSend {
         /** Size and preview for photos and videos (#285); 0 / blank when there are none. */
         val width: Int = 0,
         val height: Int = 0,
-        val thumbnailPath: String = ""
+        val thumbnailPath: String = "",
+        val forwardingScore: Int = Whatsbridge.NOT_FORWARDED,
+        /** A forward's source message, whose copy on WhatsApp's servers can be sent again. */
+        val reuseMediaFromId: String = ""
     ) : OutboxSend() {
         override val kind = KIND_MEDIA
     }
@@ -101,11 +108,13 @@ sealed class OutboxSend {
                 put("mentionsCsv", s.mentionsCsv)
                 put("ghostTyping", s.ghostTyping)
                 put("linkPreviewJson", s.linkPreviewJson)
+                put("forwardingScore", s.forwardingScore)
             }
             is Contact -> {
                 put("displayName", s.displayName)
                 put("vcard", s.vcard)
                 putQuote(s.quotedId, s.quotedSender, s.quotedBody)
+                put("forwardingScore", s.forwardingScore)
             }
             is Location -> {
                 put("latitude", s.latitude)
@@ -114,6 +123,7 @@ sealed class OutboxSend {
                 put("address", s.address)
                 put("url", s.url)
                 putQuote(s.quotedId, s.quotedSender, s.quotedBody)
+                put("forwardingScore", s.forwardingScore)
             }
             is Media -> {
                 put("filePath", s.filePath)
@@ -127,6 +137,8 @@ sealed class OutboxSend {
                 put("width", s.width)
                 put("height", s.height)
                 put("thumbnailPath", s.thumbnailPath)
+                put("forwardingScore", s.forwardingScore)
+                put("reuseMediaFromId", s.reuseMediaFromId)
             }
         }
     }.toString()
@@ -150,6 +162,8 @@ sealed class OutboxSend {
             val qid = o.optString("quotedId")
             val qs = o.optString("quotedSender")
             val qb = o.optString("quotedBody")
+            // Rows queued before forwards were marked have no count: they aren't forwards.
+            val fwd = o.optInt("forwardingScore", Whatsbridge.NOT_FORWARDED)
             when (kind) {
                 KIND_TEXT -> Text(
                     chatJid = chat,
@@ -159,9 +173,10 @@ sealed class OutboxSend {
                     quotedBody = qb,
                     mentionsCsv = o.optString("mentionsCsv"),
                     ghostTyping = o.optBoolean("ghostTyping"),
-                    linkPreviewJson = o.optString("linkPreviewJson")
+                    linkPreviewJson = o.optString("linkPreviewJson"),
+                    forwardingScore = fwd
                 )
-                KIND_CONTACT -> Contact(chat, o.getString("displayName"), o.getString("vcard"), qid, qs, qb)
+                KIND_CONTACT -> Contact(chat, o.getString("displayName"), o.getString("vcard"), qid, qs, qb, fwd)
                 KIND_LOCATION -> Location(
                     chatJid = chat,
                     latitude = o.getDouble("latitude"),
@@ -171,7 +186,8 @@ sealed class OutboxSend {
                     url = o.optString("url"),
                     quotedId = qid,
                     quotedSender = qs,
-                    quotedBody = qb
+                    quotedBody = qb,
+                    forwardingScore = fwd
                 )
                 KIND_MEDIA -> Media(
                     chatJid = chat,
@@ -187,7 +203,9 @@ sealed class OutboxSend {
                     quotedBody = qb,
                     width = o.optInt("width"),
                     height = o.optInt("height"),
-                    thumbnailPath = o.optString("thumbnailPath")
+                    thumbnailPath = o.optString("thumbnailPath"),
+                    forwardingScore = fwd,
+                    reuseMediaFromId = o.optString("reuseMediaFromId")
                 )
                 else -> null
             }
@@ -382,7 +400,8 @@ object MessageOutbox {
                 send.mentionsCsv,
                 send.ghostTyping,
                 send.linkPreviewJson,
-                messageId
+                messageId,
+                send.forwardingScore
             )
             is OutboxSend.Contact -> Whatsbridge.sendContactMessage(
                 send.chatJid,
@@ -391,7 +410,8 @@ object MessageOutbox {
                 send.quotedId,
                 send.quotedSender,
                 send.quotedBody,
-                messageId
+                messageId,
+                send.forwardingScore
             )
             is OutboxSend.Location -> Whatsbridge.sendLocationMessage(
                 send.chatJid,
@@ -403,7 +423,8 @@ object MessageOutbox {
                 send.quotedId,
                 send.quotedSender,
                 send.quotedBody,
-                messageId
+                messageId,
+                send.forwardingScore
             )
             is OutboxSend.Media -> {
                 check(File(send.filePath).let { it.exists() && it.length() > 0L }) {
@@ -427,7 +448,9 @@ object MessageOutbox {
                     send.quotedId,
                     send.quotedSender,
                     send.quotedBody,
-                    messageId
+                    messageId,
+                    send.forwardingScore,
+                    send.reuseMediaFromId
                 )
             }
         }

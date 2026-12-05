@@ -198,7 +198,7 @@ data class MessageEntity(
     /** WhatsApp marked this message as forwarded. */
     @ColumnInfo(name = "is_forwarded", defaultValue = "0")
     val isForwarded: Boolean = false,
-    /** How many times it was forwarded; 5 or more shows "Forwarded many times". */
+    /** WhatsApp's forward count: 0 on a first forward, 5 or more shows "Forwarded many times". */
     @ColumnInfo(name = "forwarding_score", defaultValue = "0")
     val forwardingScore: Int = 0
 )

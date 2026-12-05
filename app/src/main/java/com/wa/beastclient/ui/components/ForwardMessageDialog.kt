@@ -85,6 +85,8 @@ fun ForwardMessageDialog(
     announceLockedGroups: Set<String>,
     currentChatJid: String,
     colors: WaColors,
+    /** 1 for a message forwarded many times, like WhatsApp. */
+    maxRecipients: Int = WaRealtimeService.MAX_FORWARD_RECIPIENTS,
     onDismiss: () -> Unit,
     onConfirmForward: (List<String>) -> Unit
 ) {
@@ -110,7 +112,7 @@ fun ForwardMessageDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${selectedJids.size}/${WaRealtimeService.MAX_FORWARD_RECIPIENTS}",
+                    text = "${selectedJids.size}/$maxRecipients",
                     color = if (selectedJids.isNotEmpty()) colors.accentGreen else colors.textSecondary,
                     fontSize = WuppTextSize.BodySmall,
                     fontWeight = FontWeight.SemiBold
@@ -135,6 +137,14 @@ fun ForwardMessageDialog(
                     shape = RoundedCornerShape(WuppRadius.Large),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (maxRecipients == 1) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.forward_many_times_one_chat),
+                        color = colors.textSecondary,
+                        fontSize = WuppTextSize.BodySmall
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 if (filteredChats.isEmpty()) {
                     Box(
@@ -170,7 +180,11 @@ fun ForwardMessageDialog(
                                     .clickable {
                                         if (isSelected) {
                                             selectedJids.remove(chat.jid)
-                                        } else if (selectedJids.size < WaRealtimeService.MAX_FORWARD_RECIPIENTS) {
+                                        } else if (maxRecipients == 1) {
+                                            // One chat at a time: picking another one swaps it.
+                                            selectedJids.clear()
+                                            selectedJids.add(chat.jid)
+                                        } else if (selectedJids.size < maxRecipients) {
                                             selectedJids.add(chat.jid)
                                         }
                                     }

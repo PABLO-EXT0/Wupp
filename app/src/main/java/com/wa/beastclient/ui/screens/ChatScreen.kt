@@ -6502,6 +6502,7 @@ fun ChatScreen(
             announceLockedGroups = lockedGroups,
             currentChatJid = chatJid,
             colors = colors,
+            maxRecipients = WaRealtimeService.forwardRecipientLimit(listOf(target)),
             onDismiss = { forwardTarget = null },
             onConfirmForward = { targetJids ->
                 viewModel.forwardMessage(target, targetJids)
@@ -6518,6 +6519,7 @@ fun ChatScreen(
             announceLockedGroups = lockedGroups,
             currentChatJid = chatJid,
             colors = colors,
+            maxRecipients = WaRealtimeService.forwardRecipientLimit(forwardTargets),
             onDismiss = { forwardTargets = emptyList() },
             onConfirmForward = { targetJids ->
                 viewModel.forwardMessages(forwardTargets, targetJids)
@@ -7122,7 +7124,7 @@ private fun MessageBubbleRow(
                 // "Forwarded" above the message, like WhatsApp; 5 forwards or more reads "Forwarded many times".
                 if (msg.isForwarded && !msg.isDeletedBySender) {
                     ForwardedLabel(
-                        manyTimes = msg.forwardingScore >= FORWARDED_MANY_TIMES_SCORE,
+                        manyTimes = WaRealtimeService.isFrequentlyForwarded(msg),
                         modifier = when {
                             isMediaCard -> Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             isDocCard -> Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
@@ -8221,9 +8223,6 @@ private fun MessageBubbleRow(
         }
     }
 }
-
-/** WhatsApp shows "Forwarded many times" from this forward count on. */
-internal const val FORWARDED_MANY_TIMES_SCORE = 5
 
 @Composable
 private fun ForwardedLabel(manyTimes: Boolean, modifier: Modifier = Modifier) {

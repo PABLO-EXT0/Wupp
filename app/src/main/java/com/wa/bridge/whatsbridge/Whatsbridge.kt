@@ -150,7 +150,13 @@ object Whatsbridge {
     @JvmStatic
     fun generateMessageId(): String = nativeGenerateMessageId().orEmpty()
 
-    /** [messageId] empty lets the engine pick one; set it to send a queued message under its id. */
+    /** Pass as `forwardingScore` for a message that isn't a forward. */
+    const val NOT_FORWARDED = -1
+
+    /**
+     * [messageId] empty lets the engine pick one; set it to send a queued message under its id.
+     * [forwardingScore] 0 or more marks the message as forwarded with that count, like WhatsApp.
+     */
     @JvmStatic
     fun sendTextMessage(
         chatJid: String,
@@ -161,8 +167,8 @@ object Whatsbridge {
         mentionsCsv: String,
         ghostTyping: Boolean,
         linkPreviewJson: String = "",
-        messageId: String = ""
-        forwardingScore: Int = 0
+        messageId: String = "",
+        forwardingScore: Int = NOT_FORWARDED
     ): String = nativeSendTextMessage(
         chatJid,
         text,
@@ -172,7 +178,7 @@ object Whatsbridge {
         mentionsCsv,
         ghostTyping,
         linkPreviewJson,
-        messageId
+        messageId,
         forwardingScore
     ).orEmpty()
 
@@ -197,8 +203,8 @@ object Whatsbridge {
         quotedId: String = "",
         quotedSender: String = "",
         quotedBody: String = "",
-        messageId: String = ""
-        forwardingScore: Int = 0
+        messageId: String = "",
+        forwardingScore: Int = NOT_FORWARDED
     ): String = nativeSendContactMessage(
         chatJid,
         displayName,
@@ -206,7 +212,7 @@ object Whatsbridge {
         quotedId,
         quotedSender,
         quotedBody,
-        messageId
+        messageId,
         forwardingScore
     ).orEmpty()
 
@@ -221,8 +227,8 @@ object Whatsbridge {
         quotedId: String = "",
         quotedSender: String = "",
         quotedBody: String = "",
-        messageId: String = ""
-        forwardingScore: Int = 0
+        messageId: String = "",
+        forwardingScore: Int = NOT_FORWARDED
     ): String = nativeSendLocationMessage(
         chatJid,
         latitude,
@@ -233,10 +239,15 @@ object Whatsbridge {
         quotedId,
         quotedSender,
         quotedBody,
-        messageId
+        messageId,
         forwardingScore
     ).orEmpty()
 
+    /**
+     * [reuseMediaFromId]: for a forward, the message whose copy on WhatsApp's servers can be sent
+     * again instead of uploading [filePath]. The bridge still uploads when that copy is gone or
+     * about to expire.
+     */
     @JvmStatic
     fun sendMediaMessage(
         chatJid: String,
@@ -250,8 +261,9 @@ object Whatsbridge {
         quotedId: String = "",
         quotedSender: String = "",
         quotedBody: String = "",
-        messageId: String = ""
-        forwardingScore: Int = 0
+        messageId: String = "",
+        forwardingScore: Int = NOT_FORWARDED,
+        reuseMediaFromId: String = ""
     ): String = nativeSendMediaMessage(
         chatJid,
         filePath,
@@ -264,8 +276,9 @@ object Whatsbridge {
         quotedId,
         quotedSender,
         quotedBody,
-        messageId
-        forwardingScore
+        messageId,
+        forwardingScore,
+        reuseMediaFromId
     ).orEmpty()
 
     @JvmStatic
@@ -557,7 +570,7 @@ object Whatsbridge {
         mentionsCsv: String,
         ghostTyping: Boolean,
         linkPreviewJson: String,
-        messageId: String
+        messageId: String,
         forwardingScore: Int
     ): String?
     private external fun nativeSendPoll(chatJid: String, question: String, optionsJson: String, multipleAnswers: Boolean): String?
@@ -571,7 +584,7 @@ object Whatsbridge {
         quotedId: String,
         quotedSender: String,
         quotedBody: String,
-        messageId: String
+        messageId: String,
         forwardingScore: Int
     ): String?
 
@@ -585,7 +598,7 @@ object Whatsbridge {
         quotedId: String,
         quotedSender: String,
         quotedBody: String,
-        messageId: String
+        messageId: String,
         forwardingScore: Int
     ): String?
     private external fun nativeSendMediaMessage(
@@ -600,8 +613,9 @@ object Whatsbridge {
         quotedId: String,
         quotedSender: String,
         quotedBody: String,
-        messageId: String
-        forwardingScore: Int
+        messageId: String,
+        forwardingScore: Int,
+        reuseMediaFromId: String
     ): String?
     private external fun nativeSendGifMessage(
         chatJid: String,

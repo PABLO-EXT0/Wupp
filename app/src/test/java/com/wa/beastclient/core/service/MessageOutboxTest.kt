@@ -52,11 +52,37 @@ class MessageOutboxTest {
                 isVoiceNote = true,
                 durationSec = 7,
                 waveformCsv = "1,2,3"
+            ),
+            // Forwards keep their forward count and the message whose server copy they reuse.
+            OutboxSend.Text(chatJid = "123@s.whatsapp.net", text = "fwd", forwardingScore = 0),
+            OutboxSend.Contact("g@g.us", "Ana", "BEGIN:VCARD", forwardingScore = 3),
+            OutboxSend.Media(
+                chatJid = "123@s.whatsapp.net",
+                filePath = "/data/media/b.jpg",
+                mimeType = "image/jpeg",
+                caption = "",
+                wireMode = "original",
+                isVoiceNote = false,
+                durationSec = 0,
+                waveformCsv = "",
+                forwardingScore = 127,
+                reuseMediaFromId = "3EB0SOURCE"
             )
         )
         for (send in sends) {
             assertEquals(send, OutboxSend.fromJson(send.kind, send.toJson()))
         }
+    }
+
+    @Test
+    fun rowsQueuedBeforeForwardMarksAreNotForwards() {
+        val old = OutboxSend.fromJson(OutboxSend.KIND_TEXT, """{"chatJid":"x","text":"hi"}""") as OutboxSend.Text
+        assertEquals(com.wa.bridge.whatsbridge.Whatsbridge.NOT_FORWARDED, old.forwardingScore)
+        val media = OutboxSend.fromJson(
+            OutboxSend.KIND_MEDIA,
+            """{"chatJid":"x","filePath":"/a.jpg"}"""
+        ) as OutboxSend.Media
+        assertEquals("", media.reuseMediaFromId)
     }
 
     @Test

@@ -109,7 +109,7 @@ class DatabaseSchemaMigrationTest {
     }
 
     @Test
-    fun migration13To14AddsForwardedColumnsWithDefaults() {
+    fun migration16To17AddsForwardedColumnsWithDefaults() {
         val executedSql = mutableListOf<String>()
         val db = Proxy.newProxyInstance(
             SupportSQLiteDatabase::class.java.classLoader,
@@ -126,10 +126,10 @@ class DatabaseSchemaMigrationTest {
             }
         } as SupportSQLiteDatabase
 
-        WaUiDatabase.MIGRATION_13_14.migrate(db)
+        WaUiDatabase.MIGRATION_16_17.migrate(db)
 
-        assertEquals(13, WaUiDatabase.MIGRATION_13_14.startVersion)
-        assertEquals(14, WaUiDatabase.MIGRATION_13_14.endVersion)
+        assertEquals(16, WaUiDatabase.MIGRATION_16_17.startVersion)
+        assertEquals(17, WaUiDatabase.MIGRATION_16_17.endVersion)
         assertEquals(
             listOf(
                 "ALTER TABLE messages ADD COLUMN is_forwarded INTEGER NOT NULL DEFAULT 0",

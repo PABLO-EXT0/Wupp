@@ -4,8 +4,12 @@
 
 ### ✨ New
 - Business messages with buttons (banks, shops, deliveries) now show up, with working link, copy-code and call buttons.
+- Forwarded messages show "Forwarded" or "Forwarded many times", and the ones you forward carry the label too, like WhatsApp. Thanks to Mo7amed178.
+- New "Hide Forwarded Flag" setting sends your forwards as new messages, without the label.
 
 ### ⚡ Improvements
+- Forwarding a photo, video, voice note, sticker or file no longer uploads it again, so it goes out right away.
+- A message forwarded many times can only go to one chat at a time, like WhatsApp.
 - Video calls now set their quality from what the other phone reports, so the picture freezes less on a weak connection.
 - Group video calls show each person in their own tile, with their name, instead of one mixed-up picture.
 - Long messages show "Read more", like WhatsApp.
@@ -21,6 +25,7 @@
 - Photo and video statuses now show a preview on the Updates tab and while they load, instead of a blank card.
 - The scroll-down button now shows inside a long Meta AI answer too.
 - After switching between Wi-Fi and mobile data, Wupp reconnects right away.
+- Forwarded music files arrive as audio again, not as documents, and forwarded photos keep their quality.
 
 ## [1.1.2-pre.1] - 2026-12-04
 

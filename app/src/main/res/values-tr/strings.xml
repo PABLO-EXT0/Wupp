@@ -2157,6 +2157,7 @@
     <string name="call_group_participant">Katılımcı</string>
     <string name="chat_forwarded">İletildi</string>
     <string name="chat_forwarded_many_times">Birçok kez iletildi</string>
+    <string name="forward_many_times_one_chat">Birçok kez iletildi, bu yüzden aynı anda yalnızca bir sohbete gönderilebilir.</string>
     <string name="home_hide_forwarded_flag">İletildi etiketini gizle</string>
     <string name="home_hide_forwarded_flag_info">Açıkken, Wupp\'tan ilettiğin mesajlar yeni mesaj olarak gönderilir ve alıcılar \"İletildi\" etiketini görmez. Kapalıyken WhatsApp\'taki gibi \"İletildi\" görünür.</string>
 </resources>

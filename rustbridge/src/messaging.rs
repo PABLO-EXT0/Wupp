@@ -8,7 +8,7 @@ use whatsapp_rust::http::UreqHttpClient;
 use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::send::{EditRequest, PinDuration, RevokeType, SendOptions, SendRequest};
 use whatsapp_rust::types::message::MessageInfo;
-use whatsapp_rust::upload::UploadOptions;
+use whatsapp_rust::upload::{UploadOptions, UploadResponse};
 use whatsapp_rust::wacore::download::MediaType;
 use whatsapp_rust::wacore::proto_helpers::build_reaction_message;
 use whatsapp_rust::wacore::types::message_ref::{MessageId, MessageRef};
@@ -23,7 +23,7 @@ use crate::meta_db::{
     save_media_bytes, should_sync_newsletter, upsert_contact_meta, upsert_media_meta,
     MediaMetaRow,
 };
-use crate::runtime::{looks_like_rate_limit_error, now_millis, BridgeRuntime};
+use crate::runtime::{looks_like_rate_limit_error, now_millis, now_secs, BridgeRuntime};
 
 pub enum NormalizedItem {
     Message(Value),
@@ -578,23 +578,30 @@ fn extract_text_or_caption(msg: &wa::Message) -> String {
     String::new()
 }
 
-/// Whether this message was forwarded, and how many times (`forwarding_score`).
+/// Whether this message was forwarded, and its forward count (`forwarding_score`). A first
+/// forward carries the label with a count of 0, the way WhatsApp Web sends it.
 fn extract_forwarded(msg: &wa::Message) -> (bool, u32) {
     match msg.context_info() {
-        Some(ctx) if ctx.is_forwarded == Some(true) => (true, ctx.forwarding_score.unwrap_or(1).max(1)),
+        Some(ctx) if ctx.is_forwarded == Some(true) => (true, ctx.forwarding_score.unwrap_or(0)),
         _ => (false, 0),
     }
 }
 
-/// Marks an outgoing message as forwarded [forwarding_score] times; 0 leaves it unmarked.
-/// Keeps any context already on the message (ephemeral timer, mentions).
-fn mark_forwarded(message: &mut wa::Message, forwarding_score: u32) {
-    if forwarding_score == 0 {
+/// Marks an outgoing message as forwarded with this forward count; `None` sends it as a new
+/// message. Keeps any context already on it (ephemeral timer, mentions). A bare text becomes an
+/// extended text first, since only that can carry the label.
+fn mark_forwarded(message: &mut wa::Message, forward: Option<u32>) {
+    let Some(score) = forward else {
         return;
+    };
+    if let Some(text) = message.conversation.take() {
+        let mut ext = wa::message::ExtendedTextMessage::default();
+        ext.text = Some(text);
+        message.extended_text_message = MessageField::some(ext);
     }
     let mut ctx = message.context_info().cloned().unwrap_or_default();
     ctx.is_forwarded = Some(true);
-    ctx.forwarding_score = Some(forwarding_score);
+    ctx.forwarding_score = Some(score);
     message.set_context_info(ctx);
 }
 
@@ -2063,7 +2070,7 @@ pub async fn send_text_message(
     ghost_typing: bool,
     link_preview_json: &str,
     message_id: &str,
-    forwarding_score: u32,
+    forward: Option<u32>,
 ) -> Result<String, String> {
     let client = runtime
         .client_arc()
@@ -2087,7 +2094,7 @@ pub async fn send_text_message(
         mentions,
         link_preview,
     );
-    mark_forwarded(&mut message, forwarding_score);
+    mark_forwarded(&mut message, forward);
 
     let canonical_to = canonical_jid_str(&to.to_string());
     let eph_secs = runtime.chat_ephemeral_secs(&canonical_to);
@@ -2112,7 +2119,7 @@ pub async fn send_contact_message(
     quoted_sender: &str,
     quoted_body: &str,
     message_id: &str,
-    forwarding_score: u32,
+    forward: Option<u32>,
 ) -> Result<String, String> {
     let client = runtime
         .client_arc()
@@ -2145,7 +2152,7 @@ pub async fn send_contact_message(
 
     let mut message = wa::Message::default();
     message.contact_message = MessageField::some(contact);
-    mark_forwarded(&mut message, forwarding_score);
+    mark_forwarded(&mut message, forward);
 
     let canonical_to = canonical_jid_str(&to.to_string());
     let eph_secs = runtime.chat_ephemeral_secs(&canonical_to);
@@ -2173,7 +2180,7 @@ pub async fn send_location_message(
     quoted_sender: &str,
     quoted_body: &str,
     message_id: &str,
-    forwarding_score: u32,
+    forward: Option<u32>,
 ) -> Result<String, String> {
     let client = runtime
         .client_arc()
@@ -2218,7 +2225,7 @@ pub async fn send_location_message(
 
     let mut message = wa::Message::default();
     message.location_message = MessageField::some(loc);
-    mark_forwarded(&mut message, forwarding_score);
+    mark_forwarded(&mut message, forward);
 
     let canonical_to = canonical_jid_str(&to.to_string());
     let eph_secs = runtime.chat_ephemeral_secs(&canonical_to);
@@ -2337,7 +2344,8 @@ pub async fn send_media_message(
     quoted_sender: &str,
     quoted_body: &str,
     message_id: &str,
-    forwarding_score: u32,
+    forward: Option<u32>,
+    reuse_media_id: &str,
 ) -> Result<String, String> {
     let client = runtime
         .client_arc()
@@ -2345,25 +2353,55 @@ pub async fn send_media_message(
     let to = parse_jid_flexible(chat_jid_str)?;
     // Checked before the upload, so a bad id doesn't cost one.
     let base_opts = with_chosen_message_id(SendOptions::default(), message_id)?;
-    let path_owned = file_path.to_string();
-    let data = tokio::task::spawn_blocking(move || std::fs::read(&path_owned))
-        .await
-        .map_err(|e| format!("read task failed for {file_path}: {e}"))?
-        .map_err(|e| format!("failed to read upload file {file_path}: {e}"))?;
 
     let (media_type, is_view_once_out, is_gif_out) =
         resolve_outbound_media_type(mime_type, caption, quality_mode, is_voice_note, is_gif);
 
-    let upload = client
-        .upload(data, media_type, UploadOptions::default())
-        .await
-        .map_err(|e| format!("media upload failed: {e}"))?;
+    // A forward points at the copy already on WhatsApp's servers, like WhatsApp does, while that
+    // copy has a good while left. Otherwise the file goes up again.
+    let reused = if reuse_media_id.is_empty() || is_view_once_out {
+        None
+    } else {
+        reusable_server_copy(runtime, reuse_media_id, media_type, now_secs()).await
+    };
+    let upload = match reused {
+        Some(copy) => copy,
+        None => {
+            let path_owned = file_path.to_string();
+            let data = tokio::task::spawn_blocking(move || std::fs::read(&path_owned))
+                .await
+                .map_err(|e| format!("read task failed for {file_path}: {e}"))?
+                .map_err(|e| format!("failed to read upload file {file_path}: {e}"))?;
+            ServerCopy::from(
+                client
+                    .upload(data, media_type, UploadOptions::default())
+                    .await
+                    .map_err(|e| format!("media upload failed: {e}"))?,
+            )
+        }
+    };
 
     let file_name = Path::new(file_path)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("file")
         .to_string();
+
+    // Kept so this message can be forwarded later without another upload.
+    let sent_copy = (!is_view_once_out).then(|| MediaMetaRow {
+        message_id: String::new(),
+        chat_jid: String::new(),
+        sender_jid: crate::client::get_own_jid(runtime),
+        msg_type: media_meta_type(media_type).to_string(),
+        direct_path: upload.direct_path.clone(),
+        media_key: upload.media_key.clone(),
+        file_enc_sha256: upload.file_enc_sha256.clone(),
+        file_sha256: upload.file_sha256.clone(),
+        file_length: upload.file_length as i64,
+        mime_type: mime_type.to_string(),
+        file_name: file_name.clone(),
+        is_from_me: 1,
+    });
 
     let media_meta = take_outbound_media_meta(file_path);
     let mut message = wa::Message::default();
@@ -2385,7 +2423,7 @@ pub async fn send_media_message(
             img.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
             img.file_sha256 = Some(upload.file_sha256.to_vec());
             img.file_length = Some(upload.file_length);
-            img.media_key_timestamp = Some(upload.media_key_timestamp);
+            img.media_key_timestamp = upload.media_key_timestamp;
             img.mimetype = Some(if mime_type.is_empty() {
                 "image/jpeg".into()
             } else {
@@ -2407,7 +2445,7 @@ pub async fn send_media_message(
             stk.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
             stk.file_sha256 = Some(upload.file_sha256.to_vec());
             stk.file_length = Some(upload.file_length);
-            stk.media_key_timestamp = Some(upload.media_key_timestamp);
+            stk.media_key_timestamp = upload.media_key_timestamp;
             stk.mimetype = Some("image/webp".into());
             message.sticker_message = MessageField::some(stk);
         }
@@ -2428,7 +2466,7 @@ pub async fn send_media_message(
             vid.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
             vid.file_sha256 = Some(upload.file_sha256.to_vec());
             vid.file_length = Some(upload.file_length);
-            vid.media_key_timestamp = Some(upload.media_key_timestamp);
+            vid.media_key_timestamp = upload.media_key_timestamp;
             vid.mimetype = Some(if mime_type.is_empty() {
                 "video/mp4".into()
             } else {
@@ -2457,7 +2495,7 @@ pub async fn send_media_message(
             aud.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
             aud.file_sha256 = Some(upload.file_sha256.to_vec());
             aud.file_length = Some(upload.file_length);
-            aud.media_key_timestamp = Some(upload.media_key_timestamp);
+            aud.media_key_timestamp = upload.media_key_timestamp;
             aud.mimetype = Some(if mime_type.is_empty() {
                 "audio/ogg; codecs=opus".into()
             } else {
@@ -2488,7 +2526,7 @@ pub async fn send_media_message(
             doc.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
             doc.file_sha256 = Some(upload.file_sha256.to_vec());
             doc.file_length = Some(upload.file_length);
-            doc.media_key_timestamp = Some(upload.media_key_timestamp);
+            doc.media_key_timestamp = upload.media_key_timestamp;
             doc.mimetype = Some(if mime_type.is_empty() {
                 "application/octet-stream".into()
             } else {
@@ -2533,7 +2571,7 @@ pub async fn send_media_message(
         }
     }
 
-    mark_forwarded(&mut message, forwarding_score);
+    mark_forwarded(&mut message, forward);
     let final_message = if is_view_once_out && matches!(media_type, MediaType::Audio | MediaType::Ptt) {
         let mut fpm = wa::message::FutureProofMessage::default();
         fpm.message = MessageField::from_box(Box::new(message));
@@ -2561,7 +2599,106 @@ pub async fn send_media_message(
         .send(SendRequest::new(&to, final_message).with_options(opts))
         .await
         .map_err(|e| format!("send media failed: {e}"))?;
-    Ok(result.message_id.to_string())
+    let sent_id = result.message_id.to_string();
+    if let (Some(mut row), Some(shared)) = (sent_copy, runtime.shared_db_arc()) {
+        row.message_id = sent_id.clone();
+        row.chat_jid = canonical_to;
+        let _ = upsert_media_meta(&shared, row).await;
+    }
+    Ok(sent_id)
+}
+
+/// Where a file sits on WhatsApp's servers: fresh from an upload, or the copy an earlier message
+/// already points at (a forward).
+struct ServerCopy {
+    url: String,
+    direct_path: String,
+    media_key: Vec<u8>,
+    file_enc_sha256: Vec<u8>,
+    file_sha256: Vec<u8>,
+    file_length: u64,
+    media_key_timestamp: Option<i64>,
+    streaming_sidecar: Option<Vec<u8>>,
+}
+
+impl From<UploadResponse> for ServerCopy {
+    fn from(upload: UploadResponse) -> Self {
+        ServerCopy {
+            url: upload.url,
+            direct_path: upload.direct_path,
+            media_key: upload.media_key.to_vec(),
+            file_enc_sha256: upload.file_enc_sha256.to_vec(),
+            file_sha256: upload.file_sha256.to_vec(),
+            file_length: upload.file_length,
+            media_key_timestamp: Some(upload.media_key_timestamp),
+            streaming_sidecar: upload.streaming_sidecar,
+        }
+    }
+}
+
+/// A forward only reuses a server copy with at least this long left, so someone who opens it a
+/// few days later still gets the file.
+const REUSE_MIN_LIFETIME_SECS: i64 = 7 * 24 * 60 * 60;
+
+/// The server copy message [source_id] points at, when a send of [media_type] can reuse it.
+async fn reusable_server_copy(
+    runtime: &BridgeRuntime,
+    source_id: &str,
+    media_type: MediaType,
+    now: i64,
+) -> Option<ServerCopy> {
+    let shared = runtime.shared_db_arc()?;
+    let row = get_media_meta(&shared, source_id).await?;
+    server_copy_from_row(&row, media_type, now)
+}
+
+/// Reusable only with complete details, the same kind of file (the key is made for it), and a
+/// path that stays valid for [REUSE_MIN_LIFETIME_SECS] more.
+fn server_copy_from_row(row: &MediaMetaRow, media_type: MediaType, now: i64) -> Option<ServerCopy> {
+    if row.media_type().app_info() != media_type.app_info()
+        || !row.direct_path.starts_with('/')
+        || row.media_key.len() != 32
+        || row.file_enc_sha256.len() != 32
+        || row.file_sha256.len() != 32
+        || row.file_length <= 0
+    {
+        return None;
+    }
+    let expires = direct_path_expiry_secs(&row.direct_path)?;
+    if expires.saturating_sub(now) < REUSE_MIN_LIFETIME_SECS {
+        return None;
+    }
+    Some(ServerCopy {
+        url: format!("https://mmg.whatsapp.net{}", row.direct_path),
+        direct_path: row.direct_path.clone(),
+        media_key: row.media_key.clone(),
+        file_enc_sha256: row.file_enc_sha256.clone(),
+        file_sha256: row.file_sha256.clone(),
+        file_length: row.file_length as u64,
+        media_key_timestamp: None,
+        streaming_sidecar: None,
+    })
+}
+
+/// When a direct path stops working: its `oe` value, in hex seconds. None when it has none.
+fn direct_path_expiry_secs(direct_path: &str) -> Option<i64> {
+    let query = direct_path.split_once('?')?.1;
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("oe="))
+        .and_then(|hex| i64::from_str_radix(hex, 16).ok())
+}
+
+/// The message type stored with a sent file's download details.
+fn media_meta_type(media_type: MediaType) -> &'static str {
+    match media_type {
+        MediaType::Image => "IMAGE",
+        MediaType::Video | MediaType::Gif => "VIDEO",
+        MediaType::Audio => "AUDIO",
+        MediaType::Ptt => "PTT",
+        MediaType::Sticker => "STICKER",
+        _ => "DOCUMENT",
+    }
 }
 
 pub async fn edit_message(
@@ -3150,5 +3287,74 @@ mod tests {
         let (mt_vo, vo, _) = resolve_outbound_media_type("image/jpeg", "", "hd:viewonce", false, false);
         assert!(matches!(mt_vo, MediaType::Image));
         assert!(vo);
+    }
+
+    fn stored_photo(direct_path: &str) -> MediaMetaRow {
+        MediaMetaRow {
+            message_id: "SRC".into(),
+            chat_jid: "1@s.whatsapp.net".into(),
+            sender_jid: "1@s.whatsapp.net".into(),
+            msg_type: "IMAGE".into(),
+            direct_path: direct_path.into(),
+            media_key: vec![1; 32],
+            file_enc_sha256: vec![2; 32],
+            file_sha256: vec![3; 32],
+            file_length: 1234,
+            mime_type: "image/jpeg".into(),
+            file_name: String::new(),
+            is_from_me: 0,
+        }
+    }
+
+    #[test]
+    fn direct_path_expiry_reads_hex_seconds() {
+        assert_eq!(
+            direct_path_expiry_secs("/v/t62.7118-24/x.enc?ccb=11-4&oh=01_a&oe=65BCEDEA&_nc_sid=5e03e0"),
+            Some(0x65BC_EDEA)
+        );
+        assert_eq!(direct_path_expiry_secs("/v/t62.7118-24/x.enc?ccb=11-4"), None);
+        assert_eq!(direct_path_expiry_secs("/v/t62.7118-24/x.enc"), None);
+    }
+
+    #[test]
+    fn forward_reuses_a_fresh_copy_of_the_same_kind() {
+        let now = 0x6000_0000_i64;
+        let fresh = format!("/v/t62.7118-24/x.enc?oe={:X}", now + REUSE_MIN_LIFETIME_SECS + 60);
+        let copy = server_copy_from_row(&stored_photo(&fresh), MediaType::Image, now).expect("reused");
+        assert_eq!(copy.direct_path, fresh);
+        assert_eq!(copy.url, format!("https://mmg.whatsapp.net{fresh}"));
+        assert_eq!(copy.file_length, 1234);
+        // A sticker shares the photo key; a video doesn't.
+        assert!(server_copy_from_row(&stored_photo(&fresh), MediaType::Sticker, now).is_some());
+        assert!(server_copy_from_row(&stored_photo(&fresh), MediaType::Video, now).is_none());
+    }
+
+    #[test]
+    fn forward_uploads_again_when_the_copy_is_old_or_incomplete() {
+        let now = 0x6000_0000_i64;
+        let soon = format!("/v/t62.7118-24/x.enc?oe={:X}", now + 3600);
+        assert!(server_copy_from_row(&stored_photo(&soon), MediaType::Image, now).is_none());
+        assert!(server_copy_from_row(&stored_photo("/v/t62.7118-24/x.enc"), MediaType::Image, now).is_none());
+        let fresh = format!("/v/t62.7118-24/x.enc?oe={:X}", now + REUSE_MIN_LIFETIME_SECS * 2);
+        let mut no_key = stored_photo(&fresh);
+        no_key.media_key.clear();
+        assert!(server_copy_from_row(&no_key, MediaType::Image, now).is_none());
+    }
+
+    #[test]
+    fn forward_mark_turns_plain_text_into_extended_text() {
+        let mut m = wa::Message::default();
+        m.conversation = Some("hi".into());
+        mark_forwarded(&mut m, Some(0));
+        assert!(m.conversation.is_none());
+        let ext = m.extended_text_message.as_option().expect("extended");
+        assert_eq!(ext.text.as_deref(), Some("hi"));
+        assert_eq!(extract_forwarded(&m), (true, 0));
+
+        let mut fresh = wa::Message::default();
+        fresh.conversation = Some("hi".into());
+        mark_forwarded(&mut fresh, None);
+        assert_eq!(fresh.conversation.as_deref(), Some("hi"));
+        assert_eq!(extract_forwarded(&fresh), (false, 0));
     }
 }
