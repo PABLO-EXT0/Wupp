@@ -2,9 +2,23 @@
 
 ## [1.1.3-pre.2] - 2026-12-07
 
+### ✨ New
+- Attach, preview, and send stickers with sound from Sticker Studio. Thanks to PABLO-EXT0.
+- Auto-archive HD contact profile pictures in Media Vault on app open, keeping old and new photos when someone changes theirs, with All, Selected, and Excluded contact filters. Thanks to PABLO-EXT0.
+- Extract and import `.webp` stickers from WhatsApp's sticker folder. Thanks to PABLO-EXT0.
+- Mute and unmute individual contacts' statuses from the Updates tab or status viewer, and hide muted statuses by default with a Show/Hide Muted toggle. Thanks to PABLO-EXT0.
+
+### ⚡ Improvements
+- Forward messages to up to 50 chats at once in batched waves with live progress. Thanks to PABLO-EXT0.
+- Show speaker badges on stickers with sound across Custom, Recent, and Favorite sections in the sticker picker. Thanks to PABLO-EXT0.
+- Queue outgoing messages offline with a "Waiting for connection…" indicator and flush automatically on reconnect. Thanks to PABLO-EXT0.
+- Add handshake-stage diagnostics and cleaner credential recovery on `516` disconnects. Thanks to PABLO-EXT0.
+
 ### 🐛 Fixes
 - Replying to a status no longer sends the person's number as an extra message first.
 - Stickers with sound keep their sound when you send them from recents, favorites or forward them.
+- Keep saved favorite stickers' audio when re-sending them. Thanks to PABLO-EXT0.
+- Resolve `@lid` contact names reactively across chats, forwarding, quick controls, and chat peek popups. Thanks to PABLO-EXT0.
 
 ## [1.1.3-pre.1] - 2026-12-05
 

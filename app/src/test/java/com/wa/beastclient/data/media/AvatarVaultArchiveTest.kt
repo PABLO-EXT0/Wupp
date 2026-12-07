@@ -1,6 +1,8 @@
 package com.wa.beastclient.data.media
 
+import com.wa.beastclient.core.service.WaRealtimeService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -129,5 +131,18 @@ class AvatarVaultArchiveTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun excludedContactsAreSkippedInBothAllAndSelectedModes() {
+        val alice = "15551111111@s.whatsapp.net"
+        val bob = "15552222222@s.whatsapp.net"
+        val group = "120363000000000000@g.us"
+
+        assertTrue(WaRealtimeService.isAvatarVaultTargetEligible(alice, false, emptySet(), emptySet()))
+        assertFalse(WaRealtimeService.isAvatarVaultTargetEligible(alice, false, emptySet(), setOf(alice)))
+        assertFalse(WaRealtimeService.isAvatarVaultTargetEligible(alice, true, setOf(alice, bob), setOf(alice)))
+        assertTrue(WaRealtimeService.isAvatarVaultTargetEligible(bob, true, setOf(alice, bob), setOf(alice)))
+        assertFalse(WaRealtimeService.isAvatarVaultTargetEligible(group, false, emptySet(), emptySet()))
     }
 }

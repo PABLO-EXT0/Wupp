@@ -14,6 +14,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -128,6 +130,11 @@ private sealed interface VaultFolderTarget {
     data class Custom(val folderName: String) : VaultFolderTarget
 }
 
+private enum class AvatarContactPickerMode {
+    SELECTED,
+    EXCLUDED
+}
+
 private data class VaultFileItem(
     val title: String,
     val subtitle: String,
@@ -179,10 +186,12 @@ fun MediaVaultSheet(
     avatarAutoFetchEnabled: Boolean = true,
     avatarSelectedOnly: Boolean = false,
     avatarSelectedJids: Set<String> = emptySet(),
+    avatarExcludedJids: Set<String> = emptySet(),
     avatarFetchProgress: String? = null,
     onToggleAvatarAutoFetch: (Boolean) -> Unit = {},
     onSetAvatarSelectedOnly: (Boolean) -> Unit = {},
     onUpdateAvatarSelectedJids: (Set<String>) -> Unit = {},
+    onUpdateAvatarExcludedJids: (Set<String>) -> Unit = {},
     onFetchAvatarsNow: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -199,7 +208,7 @@ fun MediaVaultSheet(
     var folderRefreshTick by remember { mutableIntStateOf(0) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
-    var showAvatarContactPicker by remember { mutableStateOf(false) }
+    var avatarPickerMode by remember { mutableStateOf<AvatarContactPickerMode?>(null) }
     var avatarPickerSearch by remember { mutableStateOf("") }
     var previewMediaItem by remember { mutableStateOf<VaultFileItem?>(null) }
 
@@ -692,7 +701,9 @@ fun MediaVaultSheet(
                                 )
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -709,7 +720,8 @@ fun MediaVaultSheet(
                                     selected = avatarSelectedOnly,
                                     onClick = {
                                         onSetAvatarSelectedOnly(true)
-                                        showAvatarContactPicker = true
+                                        avatarPickerSearch = ""
+                                        avatarPickerMode = AvatarContactPickerMode.SELECTED
                                     },
                                     label = {
                                         Text(
@@ -722,7 +734,28 @@ fun MediaVaultSheet(
                                         selectedLabelColor = colors.accentGreen
                                     )
                                 )
-                                Spacer(Modifier.weight(1f))
+                                FilterChip(
+                                    selected = avatarExcludedJids.isNotEmpty(),
+                                    onClick = {
+                                        avatarPickerSearch = ""
+                                        avatarPickerMode = AvatarContactPickerMode.EXCLUDED
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "Excluded (${avatarExcludedJids.size})",
+                                            fontSize = WuppTextSize.Label
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = colors.antiDeleteRed.copy(alpha = 0.16f),
+                                        selectedLabelColor = colors.antiDeleteRed
+                                    )
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
                                 OutlinedButton(
                                     onClick = onFetchAvatarsNow,
                                     enabled = avatarFetchProgress == null
@@ -856,7 +889,14 @@ fun MediaVaultSheet(
         }
     }
 
-    if (showAvatarContactPicker) {
+    avatarPickerMode?.let { mode ->
+        val isExcludeMode = mode == AvatarContactPickerMode.EXCLUDED
+        val activeSet = if (isExcludeMode) avatarExcludedJids else avatarSelectedJids
+        val onUpdateSet: (Set<String>) -> Unit = if (isExcludeMode) {
+            onUpdateAvatarExcludedJids
+        } else {
+            onUpdateAvatarSelectedJids
+        }
         val query = avatarPickerSearch.trim().lowercase()
         val filteredContacts = remember(availableContacts, query) {
             if (query.isBlank()) availableContacts
@@ -865,11 +905,15 @@ fun MediaVaultSheet(
             }
         }
         AlertDialog(
-            onDismissRequest = { showAvatarContactPicker = false },
+            onDismissRequest = { avatarPickerMode = null },
             containerColor = colors.elevatedBar,
             title = {
                 Text(
-                    text = "Select contacts (${avatarSelectedJids.size})",
+                    text = if (isExcludeMode) {
+                        "Exclude contacts (${activeSet.size})"
+                    } else {
+                        "Select contacts (${activeSet.size})"
+                    },
                     color = colors.textPrimary,
                     fontWeight = FontWeight.Bold
                 )
@@ -890,14 +934,14 @@ fun MediaVaultSheet(
                             .height(280.dp)
                     ) {
                         items(filteredContacts, key = { it.first }) { (jid, name) ->
-                            val checked = jid in avatarSelectedJids
+                            val checked = jid in activeSet
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        val next = avatarSelectedJids.toMutableSet()
+                                        val next = activeSet.toMutableSet()
                                         if (checked) next.remove(jid) else next.add(jid)
-                                        onUpdateAvatarSelectedJids(next)
+                                        onUpdateSet(next)
                                     }
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -905,9 +949,9 @@ fun MediaVaultSheet(
                                 Checkbox(
                                     checked = checked,
                                     onCheckedChange = { isChecked ->
-                                        val next = avatarSelectedJids.toMutableSet()
+                                        val next = activeSet.toMutableSet()
                                         if (isChecked) next.add(jid) else next.remove(jid)
-                                        onUpdateAvatarSelectedJids(next)
+                                        onUpdateSet(next)
                                     }
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -933,7 +977,7 @@ fun MediaVaultSheet(
             },
             confirmButton = {
                 Button(
-                    onClick = { showAvatarContactPicker = false },
+                    onClick = { avatarPickerMode = null },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accentGreen)
                 ) {
                     Text(
@@ -943,8 +987,8 @@ fun MediaVaultSheet(
                 }
             },
             dismissButton = {
-                if (avatarSelectedJids.isNotEmpty()) {
-                    TextButton(onClick = { onUpdateAvatarSelectedJids(emptySet()) }) {
+                if (activeSet.isNotEmpty()) {
+                    TextButton(onClick = { onUpdateSet(emptySet()) }) {
                         Text("Clear", color = colors.textSecondary)
                     }
                 }

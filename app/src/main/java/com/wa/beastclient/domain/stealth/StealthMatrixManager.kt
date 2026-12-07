@@ -310,6 +310,8 @@ data class GlobalStealthConfig(
     val avatarVaultSelectedOnly: Boolean = false,
     /** Canonical JIDs of contacts selected for avatar vault auto-fetch when selected-only is active. */
     val avatarVaultSelectedJids: Set<String> = emptySet(),
+    /** Canonical JIDs of contacts excluded from avatar vault auto-fetch and live change archiving. */
+    val avatarVaultExcludedJids: Set<String> = emptySet(),
     /** Ask before a tapped sticker is sent (#267). */
     val confirmStickerSend: Boolean = false,
     /** Bundle chat notifications under one summary, like the official app (#351). */
@@ -553,6 +555,7 @@ object StealthMatrixManager {
     private const val KEY_AVATAR_VAULT_AUTO_FETCH = "avatar_vault_auto_fetch_enabled"
     private const val KEY_AVATAR_VAULT_SELECTED_ONLY = "avatar_vault_selected_only"
     private const val KEY_AVATAR_VAULT_SELECTED_JIDS = "avatar_vault_selected_jids"
+    private const val KEY_AVATAR_VAULT_EXCLUDED_JIDS = "avatar_vault_excluded_jids"
     private const val KEY_CONFIRM_STICKER_SEND = "confirm_sticker_send"
     private const val KEY_GROUP_MESSAGE_NOTIFICATIONS = "group_message_notifications"
     private const val KEY_GHOST_PROFILES_ENABLED = "ghost_profiles_enabled"
@@ -746,6 +749,7 @@ object StealthMatrixManager {
             avatarVaultAutoFetchEnabled = prefs.getBoolean(KEY_AVATAR_VAULT_AUTO_FETCH, true),
             avatarVaultSelectedOnly = prefs.getBoolean(KEY_AVATAR_VAULT_SELECTED_ONLY, false),
             avatarVaultSelectedJids = prefs.getStringSet(KEY_AVATAR_VAULT_SELECTED_JIDS, emptySet())?.toSet() ?: emptySet(),
+            avatarVaultExcludedJids = prefs.getStringSet(KEY_AVATAR_VAULT_EXCLUDED_JIDS, emptySet())?.toSet() ?: emptySet(),
             confirmStickerSend = prefs.getBoolean(KEY_CONFIRM_STICKER_SEND, false),
             groupMessageNotifications = prefs.getBoolean(KEY_GROUP_MESSAGE_NOTIFICATIONS, true),
             ghostProfilesEnabled = prefs.getBoolean(KEY_GHOST_PROFILES_ENABLED, false),
@@ -793,6 +797,9 @@ object StealthMatrixManager {
 
     fun setAvatarVaultSelectedJids(jids: Set<String>) =
         updateConfig { it.copy(avatarVaultSelectedJids = jids.toSet()) }
+
+    fun setAvatarVaultExcludedJids(jids: Set<String>) =
+        updateConfig { it.copy(avatarVaultExcludedJids = jids.toSet()) }
 
     private fun writeConfig(editor: SharedPreferences.Editor, updated: GlobalStealthConfig): SharedPreferences.Editor =
             editor
@@ -898,6 +905,7 @@ object StealthMatrixManager {
                 .putBoolean(KEY_AVATAR_VAULT_AUTO_FETCH, updated.avatarVaultAutoFetchEnabled)
                 .putBoolean(KEY_AVATAR_VAULT_SELECTED_ONLY, updated.avatarVaultSelectedOnly)
                 .putStringSet(KEY_AVATAR_VAULT_SELECTED_JIDS, updated.avatarVaultSelectedJids.toSet())
+                .putStringSet(KEY_AVATAR_VAULT_EXCLUDED_JIDS, updated.avatarVaultExcludedJids.toSet())
                 .putBoolean(KEY_CONFIRM_STICKER_SEND, updated.confirmStickerSend)
                 .putBoolean(KEY_GROUP_MESSAGE_NOTIFICATIONS, updated.groupMessageNotifications)
                 .putBoolean(KEY_GHOST_PROFILES_ENABLED, updated.ghostProfilesEnabled)

@@ -2252,16 +2252,17 @@ class WaRealtimeService : Service() {
                 val selectedSet = cfg.avatarVaultSelectedJids
                     .mapNotNull { resolveCanon(it).takeIf(String::isNotBlank) }
                     .toSet()
+                val excludedSet = cfg.avatarVaultExcludedJids
+                    .mapNotNull { resolveCanon(it).takeIf(String::isNotBlank) }
+                    .toSet()
 
                 val orderedTargets = LinkedHashMap<String, AvatarTarget>()
                 val sortedChats = chatsByJid.values.sortedByDescending { it.lastMessageTimestamp }
                 for (chat in sortedChats) {
                     val jid = resolveCanon(chat.jid)
-                    if (jid.isBlank() || jid == "status@broadcast" || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) {
+                    if (!isAvatarVaultTargetEligible(jid, cfg.avatarVaultSelectedOnly, selectedSet, excludedSet)) {
                         continue
                     }
-                    if (!cfg.avatarVaultSelectedOnly && jid.endsWith("@g.us")) continue
-                    if (cfg.avatarVaultSelectedOnly && jid !in selectedSet) continue
                     val contact = contactsByJid[jid]
                     val displayName = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
                         jid = jid,
@@ -2282,11 +2283,9 @@ class WaRealtimeService : Service() {
 
                 for (contact in contactsByJid.values) {
                     val jid = resolveCanon(contact.jid)
-                    if (jid.isBlank() || jid == "status@broadcast" || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) {
+                    if (!isAvatarVaultTargetEligible(jid, cfg.avatarVaultSelectedOnly, selectedSet, excludedSet)) {
                         continue
                     }
-                    if (!cfg.avatarVaultSelectedOnly && jid.endsWith("@g.us")) continue
-                    if (cfg.avatarVaultSelectedOnly && jid !in selectedSet) continue
                     val displayName = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
                         jid = jid,
                         explicitName = pushnameCache[jid].orEmpty(),
@@ -4089,8 +4088,13 @@ class WaRealtimeService : Service() {
             ?: dao.getContact(jid)?.name?.takeIf { it.isNotBlank() }
             ?: pushnameCache[jid]
             ?: jid.substringBefore("@")
+        val excluded = StealthMatrixManager.config.value.avatarVaultExcludedJids.any { ex ->
+            val stripped = stripJidDevice(ex)
+            val resolved = persistedLidToPn[stripped] ?: chatAliasToCanonical[stripped] ?: stripped
+            resolved == jid || stripped == rawJid || stripped == jid
+        }
         val prevAvatarPath = dao.getChat(jid)?.avatarPath ?: dao.getContact(jid)?.avatarPath
-        if (!prevAvatarPath.isNullOrBlank() && prevAvatarPath != avatarPath) {
+        if (!excluded && !prevAvatarPath.isNullOrBlank() && prevAvatarPath != avatarPath) {
             val prevFile = File(prevAvatarPath)
             if (!EagerMediaVault.isLowResAvatarFile(prevFile)) {
                 EagerMediaVault.archiveAvatarToVault(
@@ -4104,14 +4108,16 @@ class WaRealtimeService : Service() {
             }
         }
         if (avatarPath.isNotBlank()) {
-            EagerMediaVault.archiveAvatarToVault(
-                context = applicationContext,
-                sourcePath = avatarPath,
-                jid = jid,
-                displayName = name,
-                timestampMs = ts,
-                allowLowRes = false
-            )
+            if (!excluded) {
+                EagerMediaVault.archiveAvatarToVault(
+                    context = applicationContext,
+                    sourcePath = avatarPath,
+                    jid = jid,
+                    displayName = name,
+                    timestampMs = ts,
+                    allowLowRes = false
+                )
+            }
             dao.updateChatAvatar(jid, avatarPath)
             dao.updateContactAvatar(jid, avatarPath)
             if (altJid.isNotBlank()) {
@@ -4341,6 +4347,25 @@ class WaRealtimeService : Service() {
         private var pendingAppOpenAvatarVaultFetch: Boolean = false
 
         private var appOpenAvatarVaultJob: Job? = null
+
+        internal fun isAvatarVaultTargetEligible(
+            canonJid: String,
+            selectedOnly: Boolean,
+            selectedSet: Set<String>,
+            excludedSet: Set<String>
+        ): Boolean {
+            if (canonJid.isBlank() ||
+                canonJid == "status@broadcast" ||
+                canonJid.endsWith("@broadcast") ||
+                canonJid.endsWith("@newsletter")
+            ) {
+                return false
+            }
+            if (canonJid in excludedSet) return false
+            if (!selectedOnly && canonJid.endsWith("@g.us")) return false
+            if (selectedOnly && canonJid !in selectedSet) return false
+            return true
+        }
 
         fun triggerAppOpenAvatarVaultFetch(context: Context, force: Boolean = false) {
             if (!force && !StealthMatrixManager.config.value.avatarVaultAutoFetchEnabled) return

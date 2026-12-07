@@ -2680,10 +2680,12 @@ fun HomeScreen(
             avatarAutoFetchEnabled = stealth.avatarVaultAutoFetchEnabled,
             avatarSelectedOnly = stealth.avatarVaultSelectedOnly,
             avatarSelectedJids = stealth.avatarVaultSelectedJids,
+            avatarExcludedJids = stealth.avatarVaultExcludedJids,
             avatarFetchProgress = avatarFetchProgress,
             onToggleAvatarAutoFetch = { StealthMatrixManager.setAvatarVaultAutoFetchEnabled(it) },
             onSetAvatarSelectedOnly = { StealthMatrixManager.setAvatarVaultSelectedOnly(it) },
             onUpdateAvatarSelectedJids = { StealthMatrixManager.setAvatarVaultSelectedJids(it) },
+            onUpdateAvatarExcludedJids = { StealthMatrixManager.setAvatarVaultExcludedJids(it) },
             onFetchAvatarsNow = {
                 com.wa.beastclient.core.service.WaRealtimeService.triggerAppOpenAvatarVaultFetch(
                     context = context,
