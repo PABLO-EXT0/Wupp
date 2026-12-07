@@ -569,10 +569,11 @@ fun ChatScreen(
         file: File,
         soundPath: String = "",
         soundMimeType: String = "",
-        soundDurationSec: Int = 0
+        soundDurationSec: Int = 0,
+        source: MessageEntity? = null
     ) {
         if (stealthConfig.confirmStickerSend) {
-            pendingStickerConfirm = PendingStickerConfirm(file, soundPath, soundMimeType, soundDurationSec)
+            pendingStickerConfirm = PendingStickerConfirm(file, soundPath, soundMimeType, soundDurationSec, source)
         } else {
             runWithOutboundGuard {
                 viewModel.sendSticker(
@@ -582,7 +583,8 @@ fun ChatScreen(
                     quoted = replyTarget,
                     soundPath = soundPath,
                     soundMimeType = soundMimeType,
-                    soundDurationSec = soundDurationSec
+                    soundDurationSec = soundDurationSec,
+                    source = source
                 )
                 replyTarget = null
             }
@@ -5037,7 +5039,8 @@ fun ChatScreen(
                                                 file = file,
                                                 soundPath = soundPath.orEmpty(),
                                                 soundMimeType = soundMime.orEmpty(),
-                                                soundDurationSec = soundDur
+                                                soundDurationSec = soundDur,
+                                                source = stickerMsg
                                             )
                                         }
                                     }
@@ -5049,10 +5052,10 @@ fun ChatScreen(
                                     val file = File(customSticker.filePath)
                                     if (file.exists() && file.length() > 0L) {
                                         sendStickerWithConfirm(
-                                            file,
-                                            customSticker.soundPath,
-                                            customSticker.soundMimeType,
-                                            customSticker.soundDurationSec
+                                            file = file,
+                                            soundPath = customSticker.soundPath,
+                                            soundMimeType = customSticker.soundMimeType,
+                                            soundDurationSec = customSticker.soundDurationSec
                                         )
                                     }
                                 },
@@ -6500,7 +6503,8 @@ fun ChatScreen(
                                 quoted = replyTarget,
                                 soundPath = pending.soundPath,
                                 soundMimeType = pending.soundMimeType,
-                                soundDurationSec = pending.soundDurationSec
+                                soundDurationSec = pending.soundDurationSec,
+                                source = pending.source
                             )
                             replyTarget = null
                         }
@@ -10676,5 +10680,6 @@ private data class PendingStickerConfirm(
     val file: File,
     val soundPath: String = "",
     val soundMimeType: String = "",
-    val soundDurationSec: Int = 0
+    val soundDurationSec: Int = 0,
+    val source: MessageEntity? = null
 )

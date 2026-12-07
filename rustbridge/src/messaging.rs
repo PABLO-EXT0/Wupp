@@ -2446,6 +2446,14 @@ pub async fn send_media_message(
         .unwrap_or("file")
         .to_string();
 
+    // A sticker with sound keeps its sound when it goes out again, from the sticker panel or as
+    // a forward (#403). The sound is the source sticker's own.
+    let sticker_sound_copy = if matches!(media_type, MediaType::Sticker) && !reuse_media_id.is_empty() {
+        sticker_sound_for_send(runtime, reuse_media_id).await
+    } else {
+        None
+    };
+
     // Kept so this message can be forwarded later without another upload.
     let sent_copy = (!is_view_once_out).then(|| MediaMetaRow {
         message_id: String::new(),
@@ -2539,6 +2547,11 @@ pub async fn send_media_message(
                 aud.ptt = Some(false);
                 sent_sticker_sound = Some(aud.clone());
                 stk.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(aud)));
+            } else if let Some((ref copy, ref mime)) = sticker_sound_copy {
+                let seconds = u32::try_from(duration_sec).unwrap_or(0);
+                stk.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(
+                    sticker_sound_audio(copy, mime, seconds),
+                )));
             }
             message.sticker_message = MessageField::some(stk);
         }
@@ -2677,6 +2690,8 @@ pub async fn send_media_message(
         let mut wrapper = wa::Message::default();
         wrapper.view_once_message_v2 = MessageField::some(fpm);
         wrapper
+    } else if sticker_sound_copy.is_some() || sent_sticker_sound.is_some() {
+        wrap_sound_sticker(message)
     } else {
         message
     };
@@ -2694,11 +2709,6 @@ pub async fn send_media_message(
         .map_err(|e| format!("send media failed: {e}"))?;
     let sent_id = result.message_id.to_string();
     if let Some(shared) = runtime.shared_db_arc() {
-        if let Some(mut row) = sent_copy {
-            row.message_id = sent_id.clone();
-            row.chat_jid = canonical_to.clone();
-            let _ = upsert_media_meta(&shared, row).await;
-        }
         if let Some(ref aud) = sent_sticker_sound {
             let row = sticker_sound_meta(
                 aud,
@@ -2708,9 +2718,112 @@ pub async fn send_media_message(
                 true,
             );
             let _ = upsert_media_meta(&shared, row).await;
+        } else if let Some((ref copy, ref mime)) = sticker_sound_copy {
+            let row = sent_sticker_sound_meta(copy, mime, &sent_id, &canonical_to, &crate::client::get_own_jid(runtime));
+            let _ = upsert_media_meta(&shared, row).await;
+        }
+        if let Some(mut row) = sent_copy {
+            row.message_id = sent_id.clone();
+            row.chat_jid = canonical_to;
+            let _ = upsert_media_meta(&shared, row).await;
         }
     }
     Ok(sent_id)
+}
+
+/// The sound of sticker [source_id], ready to send with a copy of that sticker: its copy on
+/// WhatsApp's servers when that has long enough left, like a forward. Otherwise the sound goes up
+/// again, from the file on the phone or, if the user never played it, fetched once first. None
+/// when the sticker has no sound or it can't be had; the sticker then goes out without it.
+async fn sticker_sound_for_send(runtime: &BridgeRuntime, source_id: &str) -> Option<(ServerCopy, String)> {
+    let shared = runtime.shared_db_arc()?;
+    let sound_id = format!("{source_id}{STICKER_SOUND_SUFFIX}");
+    let row = get_media_meta(&shared, &sound_id).await?;
+    let mime = sticker_sound_mime(&row.mime_type);
+    if let Some(copy) = server_copy_from_row(&row, MediaType::Audio, now_secs()) {
+        return Some((copy, mime));
+    }
+    let client = runtime.client_arc()?;
+    let files_dir = runtime.files_dir_string();
+    let local = find_existing_media_file(&files_dir, &sound_id, "AUDIO", &row.mime_type, "");
+    let from_phone = match local {
+        Some(path) => tokio::task::spawn_blocking(move || std::fs::read(path))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .filter(|b| !b.is_empty()),
+        None => None,
+    };
+    let bytes = match from_phone {
+        Some(b) => b,
+        None => client.download(&row, DownloadLimits::default()).await.ok()?,
+    };
+    let upload = client
+        .upload(bytes, MediaType::Audio, UploadOptions::default())
+        .await
+        .ok()?;
+    Some((ServerCopy::from(upload), mime))
+}
+
+fn sticker_sound_mime(stored: &str) -> String {
+    if stored.starts_with("audio/") {
+        stored.to_string()
+    } else {
+        "audio/ogg; codecs=opus".to_string()
+    }
+}
+
+/// The audio part inside a sticker with sound: a plain audio message, not a voice note.
+fn sticker_sound_audio(copy: &ServerCopy, mime: &str, seconds: u32) -> wa::message::AudioMessage {
+    let mut aud = wa::message::AudioMessage::default();
+    if !copy.url.is_empty() {
+        aud.url = Some(copy.url.clone());
+    }
+    aud.direct_path = Some(copy.direct_path.clone());
+    aud.media_key = Some(copy.media_key.clone());
+    aud.file_enc_sha256 = Some(copy.file_enc_sha256.clone());
+    aud.file_sha256 = Some(copy.file_sha256.clone());
+    aud.file_length = Some(copy.file_length);
+    aud.media_key_timestamp = copy.media_key_timestamp;
+    aud.mimetype = Some(sticker_sound_mime(mime));
+    aud.ptt = Some(false);
+    if seconds > 0 {
+        aud.seconds = Some(seconds);
+    }
+    aud
+}
+
+/// How WhatsApp sends a sticker with sound: the sticker, sound inside, wrapped in
+/// `audioStickerMessage` (field 134). Apps that don't know the wrapper skip it.
+fn wrap_sound_sticker(message: wa::Message) -> wa::Message {
+    let mut fpm = wa::message::FutureProofMessage::default();
+    fpm.message = MessageField::from_box(Box::new(message));
+    let mut wrapper = wa::Message::default();
+    wrapper.audio_sticker_message = MessageField::some(fpm);
+    wrapper
+}
+
+fn sent_sticker_sound_meta(
+    copy: &ServerCopy,
+    mime: &str,
+    sent_id: &str,
+    chat_jid: &str,
+    own_jid: &str,
+) -> MediaMetaRow {
+    MediaMetaRow {
+        message_id: format!("{sent_id}{STICKER_SOUND_SUFFIX}"),
+        chat_jid: chat_jid.into(),
+        sender_jid: own_jid.into(),
+        msg_type: "AUDIO".into(),
+        direct_path: copy.direct_path.clone(),
+        media_key: copy.media_key.clone(),
+        file_enc_sha256: copy.file_enc_sha256.clone(),
+        file_sha256: copy.file_sha256.clone(),
+        file_length: copy.file_length as i64,
+        mime_type: sticker_sound_mime(mime),
+        file_name: String::new(),
+        is_from_me: 1,
+    }
 }
 
 /// Where a file sits on WhatsApp's servers: fresh from an upload, or the copy an earlier message
@@ -3072,38 +3185,138 @@ pub async fn send_reaction(
     Ok(())
 }
 
+/// Replies to someone's status in your chat with them, the way WhatsApp's own apps do: one
+/// text message that quotes the status (photo, video, voice or text) from `status@broadcast`.
+/// Returns the id of the message that went out.
 pub async fn send_status_reply(
     runtime: &BridgeRuntime,
     author_jid_str: &str,
     status_id: &str,
     reply_text: &str,
-    orig_body: &str,
-) -> Result<(), String> {
+    status_type: &str,
+    status_caption: &str,
+    ghost_typing: bool,
+) -> Result<String, String> {
     let client = runtime
         .client_arc()
         .ok_or_else(|| "client not connected".to_string())?;
     let author = parse_jid_flexible(author_jid_str)?;
-    let mut ctx = wa::ContextInfo::default();
-    ctx.stanza_id = Some(status_id.to_string());
-    ctx.participant = Some(author.to_string());
-    ctx.remote_jid = Some("status@broadcast".to_string());
-    if !orig_body.trim().is_empty() {
-        let mut qm = wa::Message::default();
-        qm.conversation = Some(orig_body.to_string());
-        ctx.quoted_message = MessageField::from_box(Box::new(qm));
-    }
+    let stored = match runtime.shared_db_arc() {
+        Some(shared) => get_media_meta(&shared, status_id).await,
+        None => None,
+    };
+    let quoted = status_quote_message(status_type, status_caption, stored.as_ref());
+    let msg = build_status_reply(&author, status_id, reply_text, &quoted)?;
 
+    if !ghost_typing && !runtime.ghost_presence.load(std::sync::atomic::Ordering::Relaxed) {
+        let _ = client.chatstate().send_paused(&author).await;
+    }
+    let eph_secs = runtime.chat_ephemeral_secs(&canonical_jid_str(&author.to_string()));
+    let mut opts = SendOptions::default();
+    if eph_secs > 0 {
+        opts = opts.with_ephemeral_expiration(eph_secs);
+    }
+    let result = client
+        .send(SendRequest::new(&author, msg).with_options(opts))
+        .await
+        .map_err(|e| format!("status reply failed: {e}"))?;
+    Ok(result.message_id.to_string())
+}
+
+/// The reply itself: `reply_text` as an extended text, quoting the status through the engine's
+/// WA Web quote builder (status replies are cross-chat, so it sets `remoteJid` to
+/// `status@broadcast`). Refuses an empty reply or one aimed at a group, channel or status chat.
+fn build_status_reply(
+    author: &whatsapp_rust::wacore_binary::Jid,
+    status_id: &str,
+    reply_text: &str,
+    quoted: &wa::Message,
+) -> Result<wa::Message, String> {
+    if reply_text.trim().is_empty() {
+        return Err("status reply is empty".to_string());
+    }
+    if status_id.trim().is_empty() {
+        return Err("status reply has no status id".to_string());
+    }
+    if author.is_group() || author.is_status_broadcast() || author.is_newsletter() {
+        return Err(format!("status reply needs the status author, not {author}"));
+    }
+    let status_chat = parse_jid_flexible("status@broadcast")?;
+    let ctx = whatsapp_rust::wacore::proto_helpers::build_quote_context_with_info(
+        status_id,
+        author,
+        &status_chat,
+        author,
+        quoted,
+    );
     let mut ext = wa::message::ExtendedTextMessage::default();
     ext.text = Some(reply_text.to_string());
     ext.context_info = MessageField::some(ctx);
-
     let mut msg = wa::Message::default();
     msg.extended_text_message = MessageField::some(ext);
-    client
-        .send_message(author, msg)
-        .await
-        .map_err(|e| format!("status reply failed: {e}"))?;
-    Ok(())
+    Ok(msg)
+}
+
+/// The status as the reply quotes it. Photos, videos and voice notes are rebuilt from the
+/// media details the bridge saved when the status arrived (no network call), so the author's
+/// phone shows the real thumbnail; anything else is quoted as its text.
+fn status_quote_message(
+    status_type: &str,
+    caption: &str,
+    stored: Option<&MediaMetaRow>,
+) -> wa::Message {
+    let caption = caption.trim();
+    let caption_opt = (!caption.is_empty()).then(|| caption.to_string());
+    let media = stored.filter(|m| m.media_key.len() == 32 && m.direct_path.starts_with('/'));
+    let mime = |fallback: &str| {
+        media
+            .map(|m| m.mime_type.clone())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| fallback.to_string())
+    };
+    let mut msg = wa::Message::default();
+    match status_type.trim().to_ascii_uppercase().as_str() {
+        "IMAGE" => {
+            let mut img = wa::message::ImageMessage::default();
+            img.mimetype = Some(mime("image/jpeg"));
+            img.caption = caption_opt;
+            if let Some(m) = media {
+                img.direct_path = Some(m.direct_path.clone());
+                img.media_key = Some(m.media_key.clone());
+                img.file_enc_sha256 = Some(m.file_enc_sha256.clone());
+                img.file_sha256 = Some(m.file_sha256.clone());
+                img.file_length = (m.file_length > 0).then_some(m.file_length as u64);
+            }
+            msg.image_message = MessageField::some(img);
+        }
+        "VIDEO" | "GIF" => {
+            let mut vid = wa::message::VideoMessage::default();
+            vid.mimetype = Some(mime("video/mp4"));
+            vid.caption = caption_opt;
+            if let Some(m) = media {
+                vid.direct_path = Some(m.direct_path.clone());
+                vid.media_key = Some(m.media_key.clone());
+                vid.file_enc_sha256 = Some(m.file_enc_sha256.clone());
+                vid.file_sha256 = Some(m.file_sha256.clone());
+                vid.file_length = (m.file_length > 0).then_some(m.file_length as u64);
+            }
+            msg.video_message = MessageField::some(vid);
+        }
+        "AUDIO" | "PTT" | "VOICE" => {
+            let mut aud = wa::message::AudioMessage::default();
+            aud.mimetype = Some(mime("audio/ogg; codecs=opus"));
+            if let Some(m) = media {
+                aud.direct_path = Some(m.direct_path.clone());
+                aud.media_key = Some(m.media_key.clone());
+                aud.file_enc_sha256 = Some(m.file_enc_sha256.clone());
+                aud.file_sha256 = Some(m.file_sha256.clone());
+                aud.file_length = (m.file_length > 0).then_some(m.file_length as u64);
+            }
+            msg.audio_message = MessageField::some(aud);
+        }
+        _ => msg.conversation = Some(caption_opt.unwrap_or_else(|| " ".to_string())),
+    }
+    msg
 }
 
 pub async fn send_status_reaction(
@@ -3428,6 +3641,114 @@ mod tests {
         let (mt_vo, vo, _) = resolve_outbound_media_type("image/jpeg", "", "hd:viewonce", false, false);
         assert!(matches!(mt_vo, MediaType::Image));
         assert!(vo);
+    }
+
+    fn sound_copy() -> ServerCopy {
+        ServerCopy {
+            url: String::new(),
+            direct_path: "/v/t62.7117-24/sound.enc?oe=7FFFFFFF".into(),
+            media_key: vec![7; 32],
+            file_enc_sha256: vec![8; 32],
+            file_sha256: vec![9; 32],
+            file_length: 4096,
+            media_key_timestamp: None,
+            streaming_sidecar: None,
+        }
+    }
+
+    #[test]
+    fn sound_sticker_goes_out_wrapped_with_its_sound_inside() {
+        let mut stk = wa::message::StickerMessage::default();
+        stk.mimetype = Some("image/webp".into());
+        stk.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(
+            sticker_sound_audio(&sound_copy(), "", 3),
+        )));
+        let mut msg = wa::Message::default();
+        msg.sticker_message = MessageField::some(stk);
+
+        let wrapped = wrap_sound_sticker(msg);
+        assert!(!wrapped.sticker_message.is_set());
+        let inner = wrapped.audio_sticker_message.as_option().unwrap().message.as_option().unwrap();
+        assert!(inner.sticker_message.is_set());
+
+        // What a receiver sees after unwrapping: the sticker, with a sound it can download.
+        let base = wrapped.get_base_message();
+        let sound = base.sticker_message.as_option().and_then(sticker_sound).unwrap();
+        assert_eq!(sound.ptt, Some(false));
+        assert_eq!(sound.seconds, Some(3));
+        assert_eq!(sound.mimetype.as_deref(), Some("audio/ogg; codecs=opus"));
+        assert_eq!(sound.media_key.as_deref(), Some(&[7u8; 32][..]));
+        assert!(sound.url.is_none());
+    }
+
+    #[test]
+    fn sent_sticker_sound_is_saved_under_the_sound_id() {
+        let row = sent_sticker_sound_meta(&sound_copy(), "audio/mpeg", "SENT1", "1@s.whatsapp.net", "2@s.whatsapp.net");
+        assert_eq!(row.message_id, "SENT1__sound");
+        assert!(is_sticker_sound_id(&row.message_id));
+        assert_eq!(row.msg_type, "AUDIO");
+        assert_eq!(row.mime_type, "audio/mpeg");
+        assert_eq!(row.is_from_me, 1);
+        assert_eq!(sticker_sound_mime("image/webp"), "audio/ogg; codecs=opus");
+    }
+
+    fn status_author() -> whatsapp_rust::wacore_binary::Jid {
+        parse_jid_flexible("2349015573005@s.whatsapp.net").unwrap()
+    }
+
+    #[test]
+    fn status_reply_sends_only_the_typed_text() {
+        let quoted = status_quote_message("IMAGE", "", None);
+        let msg = build_status_reply(&status_author(), "STATUS1", "\u{1F602}", &quoted).unwrap();
+        assert!(msg.conversation.is_none());
+        let ext = msg.extended_text_message.as_option().unwrap();
+        assert_eq!(ext.text.as_deref(), Some("\u{1F602}"));
+        assert!(!ext.text.as_deref().unwrap().contains("@s.whatsapp.net"));
+    }
+
+    #[test]
+    fn status_reply_quotes_the_status_from_status_broadcast() {
+        let quoted = status_quote_message("TEXT", "Good morning", None);
+        let msg = build_status_reply(&status_author(), "STATUS1", "hi", &quoted).unwrap();
+        let ctx = msg.extended_text_message.as_option().unwrap().context_info.as_option().unwrap();
+        assert_eq!(ctx.stanza_id.as_deref(), Some("STATUS1"));
+        assert_eq!(ctx.participant.as_deref(), Some("2349015573005@s.whatsapp.net"));
+        assert_eq!(ctx.remote_jid.as_deref(), Some("status@broadcast"));
+        let q = ctx.quoted_message.as_option().unwrap();
+        assert_eq!(q.conversation.as_deref(), Some("Good morning"));
+    }
+
+    #[test]
+    fn status_reply_refuses_empty_text_and_wrong_targets() {
+        let quoted = status_quote_message("TEXT", "x", None);
+        assert!(build_status_reply(&status_author(), "S", "   ", &quoted).is_err());
+        assert!(build_status_reply(&status_author(), "", "hi", &quoted).is_err());
+        let group = parse_jid_flexible("123-456@g.us").unwrap();
+        assert!(build_status_reply(&group, "S", "hi", &quoted).is_err());
+        let status = parse_jid_flexible("status@broadcast").unwrap();
+        assert!(build_status_reply(&status, "S", "hi", &quoted).is_err());
+    }
+
+    #[test]
+    fn photo_status_quote_carries_the_saved_media_and_caption() {
+        let meta = stored_photo("/v/t62.7118-24/status.enc");
+        let q = status_quote_message("IMAGE", " sunset ", Some(&meta));
+        let img = q.image_message.as_option().unwrap();
+        assert_eq!(img.caption.as_deref(), Some("sunset"));
+        assert_eq!(img.media_key.as_deref(), Some(&[1u8; 32][..]));
+        assert_eq!(img.direct_path.as_deref(), Some("/v/t62.7118-24/status.enc"));
+        assert_eq!(img.mimetype.as_deref(), Some("image/jpeg"));
+        assert!(q.conversation.is_none());
+    }
+
+    #[test]
+    fn photo_status_quote_without_saved_media_is_still_a_photo() {
+        let q = status_quote_message("image", "", None);
+        let img = q.image_message.as_option().unwrap();
+        assert!(img.caption.is_none());
+        assert!(img.media_key.is_none());
+        let v = status_quote_message("VIDEO", "clip", None);
+        assert_eq!(v.video_message.as_option().unwrap().caption.as_deref(), Some("clip"));
     }
 
     fn stored_photo(direct_path: &str) -> MediaMetaRow {

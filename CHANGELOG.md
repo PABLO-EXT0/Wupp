@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.3-pre.2] - 2026-12-07
+
+### 🐛 Fixes
+- Replying to a status no longer sends the person's number as an extra message first.
+- Stickers with sound keep their sound when you send them from recents, favorites or forward them.
+
 ## [1.1.3-pre.1] - 2026-12-05
 
 ### ✨ New

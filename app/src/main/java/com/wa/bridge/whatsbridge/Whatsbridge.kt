@@ -454,15 +454,20 @@ object Whatsbridge {
         emoji: String
     ) = nativeSendReaction(chatJid, targetId, senderJid, fromMe, emoji)
 
+    /**
+     * Replies to [authorJid]'s status [statusId] with [replyText], quoting the status
+     * ([statusType] like IMAGE/VIDEO/TEXT, plus its real [statusCaption], never a UI label).
+     * Sends exactly one message and returns its id.
+     */
     @JvmStatic
     fun sendStatusReply(
         authorJid: String,
         statusId: String,
         replyText: String,
-        origType: String,
-        origBody: String,
-        isFromMe: Boolean
-    ) = nativeSendStatusReply(authorJid, statusId, replyText, origType, origBody, isFromMe)
+        statusType: String,
+        statusCaption: String,
+        ghostTyping: Boolean
+    ): String = nativeSendStatusReply(authorJid, statusId, replyText, statusType, statusCaption, ghostTyping)
 
     @JvmStatic
     fun sendStatusReaction(authorJid: String, statusId: String, emoji: String) =
@@ -734,10 +739,10 @@ object Whatsbridge {
         authorJid: String,
         statusId: String,
         replyText: String,
-        origType: String,
-        origBody: String,
-        isFromMe: Boolean
-    )
+        statusType: String,
+        statusCaption: String,
+        ghostTyping: Boolean
+    ): String
     private external fun nativeSendStatusReaction(
         authorJid: String,
         statusId: String,

@@ -1076,20 +1076,32 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendStat
     author_jid: JString<'a>,
     status_id: JString<'a>,
     reply_text: JString<'a>,
-    _orig_type: JString<'a>,
-    orig_body: JString<'a>,
-    _is_from_me: jboolean,
-) {
+    status_type: JString<'a>,
+    status_caption: JString<'a>,
+    ghost_typing: jboolean,
+) -> jstring {
     let a = jstr(&mut env, &author_jid);
     let sid = jstr(&mut env, &status_id);
     let txt = jstr(&mut env, &reply_text);
-    let ob = jstr(&mut env, &orig_body);
-    let Some(rt) = get_rt(&mut env) else { return };
-    if let Err(e) = rt
-        .rt
-        .block_on(messaging::send_status_reply(&rt, &a, &sid, &txt, &ob))
-    {
-        throw_rt(&mut env, &e);
+    let st = jstr(&mut env, &status_type);
+    let cap = jstr(&mut env, &status_caption);
+    let Some(rt) = get_rt(&mut env) else {
+        return std::ptr::null_mut();
+    };
+    match rt.rt.block_on(messaging::send_status_reply(
+        &rt,
+        &a,
+        &sid,
+        &txt,
+        &st,
+        &cap,
+        ghost_typing != JNI_FALSE,
+    )) {
+        Ok(id) => new_jstr(&mut env, &id),
+        Err(e) => {
+            throw_rt(&mut env, &e);
+            std::ptr::null_mut()
+        }
     }
 }
 
