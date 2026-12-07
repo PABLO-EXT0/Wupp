@@ -2290,7 +2290,7 @@
     <string name="notification_action_muted">Chat muted</string>
     <string name="notification_action_mute_failed">Couldn’t mute this chat</string>
     <string name="settings_look_meta_ai_button_title">Meta AI button</string>
-    <string name="settings_look_meta_ai_button_subtitle">Shows a small Meta AI button above New chat. It appears once you have a Meta AI chat in Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">Opens your Meta AI chat from the Chats screen, like WhatsApp. Pick where the button sits, or turn it off.</string>
     <string name="chat_lists_mute_all">Mute all chats in this list</string>
     <string name="chat_lists_unmute_all">Unmute all chats in this list</string>
     <string name="home_meta_ai_button" translatable="false">Meta AI</string>
@@ -2317,4 +2317,9 @@
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">Above New chat</string>
+    <string name="settings_meta_ai_place_top">In the top bar</string>
+    <string name="settings_meta_ai_place_off">Off</string>
+    <string name="applock_notif_content_title">Show messages in notifications while locked</string>
+    <string name="applock_notif_content_subtitle">Names and message text appear in alerts even when Wupp is locked. Locked chats stay hidden.</string>
 </resources>

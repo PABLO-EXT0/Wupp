@@ -214,8 +214,8 @@ data class GlobalStealthConfig(
     val highRefreshRate: Boolean = true,
     val clockFormat: WuppClockFormat = WuppClockFormat.SYSTEM,
     val hideHomeCameraShortcut: Boolean = false,
-    /** Small Meta AI button above New chat, shown once a Meta AI chat exists (#560). */
-    val showHomeMetaAiButton: Boolean = true,
+    /** Where the Meta AI button sits on Chats (#560): [META_AI_BUTTON_FAB], [META_AI_BUTTON_TOP] or [META_AI_BUTTON_OFF]. */
+    val metaAiButtonPlace: String = StealthMatrixManager.META_AI_BUTTON_FAB,
     /** Take photos and videos inside Wupp (CameraX). Off = hand off to the phone's camera app. */
     val useInAppCamera: Boolean = true,
     val offlineMode: Boolean = false,
@@ -444,6 +444,11 @@ object StealthMatrixManager {
     private const val KEY_CLOCK_FORMAT = "clock_format_mode"
     private const val KEY_HIDE_HOME_CAMERA = "hide_home_camera_shortcut"
     private const val KEY_SHOW_HOME_META_AI = "show_home_meta_ai_button"
+    private const val KEY_META_AI_BUTTON_PLACE = "meta_ai_button_place"
+    const val META_AI_BUTTON_FAB = "fab"
+    const val META_AI_BUTTON_TOP = "top"
+    const val META_AI_BUTTON_OFF = "off"
+    val META_AI_BUTTON_PLACES = listOf(META_AI_BUTTON_FAB, META_AI_BUTTON_TOP, META_AI_BUTTON_OFF)
     private const val KEY_USE_IN_APP_CAMERA = "use_in_app_camera"
     private const val KEY_OFFLINE_MODE = "offline_mode"
     private const val KEY_HIDE_STEALTH_BADGES = "hide_stealth_status_badges"
@@ -650,7 +655,10 @@ object StealthMatrixManager {
             highRefreshRate = prefs.getBoolean(KEY_HIGH_REFRESH_RATE, true),
             clockFormat = WuppClockFormat.fromStorageKey(prefs.getString(KEY_CLOCK_FORMAT, null)),
             hideHomeCameraShortcut = prefs.getBoolean(KEY_HIDE_HOME_CAMERA, false),
-            showHomeMetaAiButton = prefs.getBoolean(KEY_SHOW_HOME_META_AI, true),
+            // Older builds only had an on/off switch; "off" there stays off.
+            metaAiButtonPlace = prefs.getString(KEY_META_AI_BUTTON_PLACE, null)
+                ?.takeIf { it in META_AI_BUTTON_PLACES }
+                ?: if (prefs.getBoolean(KEY_SHOW_HOME_META_AI, true)) META_AI_BUTTON_FAB else META_AI_BUTTON_OFF,
             useInAppCamera = prefs.getBoolean(KEY_USE_IN_APP_CAMERA, true),
             offlineMode = prefs.getBoolean(KEY_OFFLINE_MODE, false),
             hideStealthStatusBadges = prefs.getBoolean(KEY_HIDE_STEALTH_BADGES, false),
@@ -781,7 +789,7 @@ object StealthMatrixManager {
                 .putBoolean(KEY_HIGH_REFRESH_RATE, updated.highRefreshRate)
                 .putString(KEY_CLOCK_FORMAT, updated.clockFormat.storageKey)
                 .putBoolean(KEY_HIDE_HOME_CAMERA, updated.hideHomeCameraShortcut)
-                .putBoolean(KEY_SHOW_HOME_META_AI, updated.showHomeMetaAiButton)
+                .putString(KEY_META_AI_BUTTON_PLACE, updated.metaAiButtonPlace)
                 .putBoolean(KEY_USE_IN_APP_CAMERA, updated.useInAppCamera)
                 .putBoolean(KEY_OFFLINE_MODE, updated.offlineMode)
                 .putBoolean(KEY_HIDE_STEALTH_BADGES, updated.hideStealthStatusBadges)

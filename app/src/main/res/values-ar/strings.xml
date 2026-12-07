@@ -2182,7 +2182,7 @@
     <string name="notification_action_muted">تم كتم الدردشة</string>
     <string name="notification_action_mute_failed">تعذّر كتم هذه الدردشة</string>
     <string name="settings_look_meta_ai_button_title">زر Meta AI</string>
-    <string name="settings_look_meta_ai_button_subtitle">يعرض زرًا صغيرًا لـ Meta AI فوق زر دردشة جديدة. يظهر بعد أن تكون لديك دردشة مع Meta AI في Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">يفتح دردشتك مع Meta AI من شاشة الدردشات، مثل واتساب. اختر مكان الزر أو أوقفه.</string>
     <string name="chat_lists_mute_all">كتم كل الدردشات في هذه القائمة</string>
     <string name="chat_lists_unmute_all">إلغاء كتم كل الدردشات في هذه القائمة</string>
     <plurals name="chat_lists_muted_count">
@@ -2220,4 +2220,9 @@
         <item quantity="many">%1$d يومًا</item>
         <item quantity="other">%1$d يوم</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">فوق زر دردشة جديدة</string>
+    <string name="settings_meta_ai_place_top">في الشريط العلوي</string>
+    <string name="settings_meta_ai_place_off">إيقاف</string>
+    <string name="applock_notif_content_title">عرض الرسائل في الإشعارات أثناء القفل</string>
+    <string name="applock_notif_content_subtitle">تظهر الأسماء ونص الرسائل في التنبيهات حتى عندما يكون Wupp مقفلًا. تبقى الدردشات المقفلة مخفية.</string>
 </resources>

@@ -2193,7 +2193,7 @@
     <string name="notification_action_muted">Chat silenziata</string>
     <string name="notification_action_mute_failed">Impossibile silenziare questa chat</string>
     <string name="settings_look_meta_ai_button_title">Pulsante Meta AI</string>
-    <string name="settings_look_meta_ai_button_subtitle">Mostra un piccolo pulsante Meta AI sopra Nuova chat. Compare quando hai già una chat con Meta AI in Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">Apre la tua chat con Meta AI dalla schermata Chat, come WhatsApp. Scegli dove mettere il pulsante o disattivalo.</string>
     <string name="chat_lists_mute_all">Silenzia tutte le chat di questa lista</string>
     <string name="chat_lists_unmute_all">Riattiva l’audio di tutte le chat di questa lista</string>
     <plurals name="chat_lists_muted_count">
@@ -2222,4 +2222,9 @@
         <item quantity="many">%1$d giorni</item>
         <item quantity="other">%1$d giorni</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">Sopra Nuova chat</string>
+    <string name="settings_meta_ai_place_top">Nella barra in alto</string>
+    <string name="settings_meta_ai_place_off">Disattivato</string>
+    <string name="applock_notif_content_title">Mostra i messaggi nelle notifiche quando è bloccato</string>
+    <string name="applock_notif_content_subtitle">Nomi e testo compaiono negli avvisi anche con Wupp bloccato. Le chat bloccate restano nascoste.</string>
 </resources>

@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.3-pre.2] - 2026-12-07
+
+### ✨ New
+- Show names and messages in notifications while Wupp is locked, if you want (App Lock settings).
+- The Meta AI button now always opens your Meta AI chat. Put it above New chat, in the top bar, or turn it off.
+
+### 🐛 Fixes
+- Calls to some contacts no longer fail with a "cannot derive media keys" error.
+
 ## [1.1.3-pre.1] - 2026-12-05
 
 ### ✨ New

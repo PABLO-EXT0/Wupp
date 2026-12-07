@@ -2192,7 +2192,7 @@
     <string name="notification_action_muted">Chat silenciado</string>
     <string name="notification_action_mute_failed">No se pudo silenciar este chat</string>
     <string name="settings_look_meta_ai_button_title">Botón de Meta AI</string>
-    <string name="settings_look_meta_ai_button_subtitle">Muestra un pequeño botón de Meta AI encima de Nuevo chat. Aparece cuando ya tienes un chat con Meta AI en Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">Abre tu chat con Meta AI desde la pantalla de chats, como en WhatsApp. Elige dónde va el botón o desactívalo.</string>
     <string name="chat_lists_mute_all">Silenciar todos los chats de esta lista</string>
     <string name="chat_lists_unmute_all">Quitar el silencio a todos los chats de esta lista</string>
     <plurals name="chat_lists_muted_count">
@@ -2218,4 +2218,9 @@
         <item quantity="one">%1$d día</item>
         <item quantity="other">%1$d días</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">Encima de Nuevo chat</string>
+    <string name="settings_meta_ai_place_top">En la barra superior</string>
+    <string name="settings_meta_ai_place_off">Desactivado</string>
+    <string name="applock_notif_content_title">Mostrar mensajes en notificaciones con bloqueo</string>
+    <string name="applock_notif_content_subtitle">Los nombres y el texto aparecen en las alertas aunque Wupp esté bloqueado. Los chats bloqueados siguen ocultos.</string>
 </resources>

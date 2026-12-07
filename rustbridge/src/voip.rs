@@ -484,6 +484,30 @@ impl VoipRegistry {
             .ok_or_else(|| "client not initialized".to_string())?;
         let target = parse_jid_flexible(peer_jid_str)?;
 
+        // The engine needs the callee's LID to derive call keys, and only asks the server once
+        // ("no known LID for the PN callee; cannot derive media keys"). Hand it the LID we already
+        // know from history, contacts or earlier chats, so calls to a phone number go through.
+        if !is_group && !target.is_group() && peer_jid_str.ends_with("@s.whatsapp.net") {
+            let (pn, lid) = crate::contacts_groups::resolve_dm_chat_pair_local(runtime, peer_jid_str, &[]).await;
+            if let (Some(pn_user), Some(lid_user)) = (
+                pn.strip_suffix("@s.whatsapp.net"),
+                lid.strip_suffix("@lid"),
+            ) {
+                if !pn_user.is_empty() && !lid_user.is_empty() {
+                    if let Err(e) = client
+                        .add_lid_pn_mapping(
+                            lid_user,
+                            pn_user,
+                            whatsapp_rust::wacore::types::lid_pn::LearningSource::Other,
+                        )
+                        .await
+                    {
+                        log::warn!("call: couldn't teach the engine the callee's LID: {e:?}");
+                    }
+                }
+            }
+        }
+
         let (cap_tx, cap_rx) = async_channel::bounded::<Vec<i16>>(8);
         let (play_tx, play_rx) = async_channel::bounded::<Vec<i16>>(16);
         let audio_src = NativeAudioSource { rx: cap_rx };

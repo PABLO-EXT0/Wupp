@@ -5,10 +5,9 @@ import com.wa.beastclient.core.service.LocallySeenStatuses
 import com.wa.beastclient.data.db.ChatEntity
 import com.wa.beastclient.data.db.StatusEntity
 import com.wa.beastclient.ui.components.buildContactStatusSummaries
-import com.wa.beastclient.ui.screens.findHomeMetaAiChatJid
+import com.wa.beastclient.ui.screens.resolveHomeMetaAiChatJid
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,13 +66,18 @@ class Dec7IssueFixesTest {
         assertTrue(LocallySeenStatuses.decode("").isEmpty())
     }
 
-    // #560: the Meta AI button only opens a working Meta AI chat
+    // #560: the Meta AI button opens the Meta AI chat Wupp already talks to
     @Test
-    fun metaAiButton_onlyForAWorkingBotChat() {
+    fun metaAiButton_picksTheWorkingChat() {
         val legacy = ChatEntity(jid = "13135550002@s.whatsapp.net", name = "Meta AI")
         val otherBot = ChatEntity(jid = "555@bot", name = "Some shop bot")
         val fresh = ChatEntity(jid = "867051314767696@bot", name = "Meta AI")
-        assertNull(findHomeMetaAiChatJid(listOf(legacy, otherBot)))
-        assertEquals("867051314767696@bot", findHomeMetaAiChatJid(listOf(legacy, otherBot, fresh)))
+        // The saved working address wins.
+        assertEquals("777@bot", resolveHomeMetaAiChatJid(listOf(fresh), "777@bot"))
+        // Then a working @bot chat named Meta AI, never a shop bot.
+        assertEquals("867051314767696@bot", resolveHomeMetaAiChatJid(listOf(legacy, otherBot, fresh), null))
+        // Then the old Meta AI chat, then a new one.
+        assertEquals("13135550002@s.whatsapp.net", resolveHomeMetaAiChatJid(listOf(legacy, otherBot), null))
+        assertEquals("13135550002@bot", resolveHomeMetaAiChatJid(listOf(otherBot), null))
     }
 }

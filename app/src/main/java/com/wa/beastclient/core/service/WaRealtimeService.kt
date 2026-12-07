@@ -5064,6 +5064,11 @@ class WaRealtimeService : Service() {
             return out
         }
 
+        /** The Meta AI address Wupp routes Meta AI messages to, once it has learned it. */
+        fun savedActiveMetaAiJid(context: Context): String? =
+            AccountManager.getScopedPreferences(context, ALIAS_PREFS_NAME)
+                .getString(MetaAiJids.PREFS_KEY_ACTIVE, null)?.takeIf { it.isNotBlank() }
+
         internal suspend fun resolveCanonicalOutboundChatJid(
             context: Context,
             dao: WaDao,

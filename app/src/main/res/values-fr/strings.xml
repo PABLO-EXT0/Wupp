@@ -2193,7 +2193,7 @@
     <string name="notification_action_muted">Discussion en sourdine</string>
     <string name="notification_action_mute_failed">Impossible de mettre cette discussion en sourdine</string>
     <string name="settings_look_meta_ai_button_title">Bouton Meta AI</string>
-    <string name="settings_look_meta_ai_button_subtitle">Affiche un petit bouton Meta AI au-dessus de Nouvelle discussion. Il apparaît dès que vous avez une discussion Meta AI dans Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">Ouvre votre discussion Meta AI depuis l’écran Discussions, comme WhatsApp. Choisissez où placer le bouton, ou désactivez-le.</string>
     <string name="chat_lists_mute_all">Mettre en sourdine toutes les discussions de cette liste</string>
     <string name="chat_lists_unmute_all">Réactiver le son de toutes les discussions de cette liste</string>
     <plurals name="chat_lists_muted_count">
@@ -2222,4 +2222,9 @@
         <item quantity="many">%1$d jours</item>
         <item quantity="other">%1$d jours</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">Au-dessus de Nouvelle discussion</string>
+    <string name="settings_meta_ai_place_top">Dans la barre du haut</string>
+    <string name="settings_meta_ai_place_off">Désactivé</string>
+    <string name="applock_notif_content_title">Afficher les messages dans les notifications verrouillé</string>
+    <string name="applock_notif_content_subtitle">Les noms et le texte s’affichent dans les alertes même quand Wupp est verrouillé. Les discussions verrouillées restent masquées.</string>
 </resources>

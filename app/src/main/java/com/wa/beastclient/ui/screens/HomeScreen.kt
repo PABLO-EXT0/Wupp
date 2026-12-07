@@ -612,6 +612,10 @@ fun HomeScreen(
     val bulkResult by viewModel.bulkVerifyOutput.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // #560: open the Meta AI chat Wupp already talks to, like the official button.
+    val openMetaAi: () -> Unit = {
+        onOpenChat(resolveHomeMetaAiChatJid(viewModel.allChats.value, WaRealtimeService.savedActiveMetaAiJid(context)))
+    }
 
     // One count for the tab badges and the Unread chips, the same rows the Unread chip lists.
     val homeUnreadCounts by viewModel.homeUnreadCounts.collectAsStateWithLifecycle()
@@ -1497,6 +1501,23 @@ fun HomeScreen(
                         ) {
                             when (chromeTab) {
                                 0, 4 -> {
+                                    if (stealth.metaAiButtonPlace == StealthMatrixManager.META_AI_BUTTON_TOP && bridgeStatus.isLoggedIn) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(iosCircleBg)
+                                                .clickable(onClick = openMetaAi),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = appString(R.string.home_meta_ai_button),
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                     if (!stealth.hideHomeCameraShortcut) {
                                         Box(
                                             modifier = Modifier
@@ -1768,16 +1789,10 @@ fun HomeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // #560: Meta AI above New chat, like WhatsApp. Only when a working Meta AI
-                        // chat already exists here; the old fixed address no longer answers.
-                        val metaAiChatJid = if (stealth.showHomeMetaAiButton && bridgeStatus.isLoggedIn) {
-                            remember(allChats) { findHomeMetaAiChatJid(allChats) }
-                        } else {
-                            null
-                        }
-                        if (metaAiChatJid != null) {
+                        // #560: Meta AI above New chat, like WhatsApp (the place is picked in Settings).
+                        if (stealth.metaAiButtonPlace == StealthMatrixManager.META_AI_BUTTON_FAB && bridgeStatus.isLoggedIn) {
                             androidx.compose.material3.SmallFloatingActionButton(
-                                onClick = { onOpenChat(metaAiChatJid) },
+                                onClick = openMetaAi,
                                 containerColor = colors.elevatedBar,
                                 contentColor = colors.textPrimary,
                                 shape = CircleShape
@@ -5916,14 +5931,27 @@ private fun resolveStatusSenderChat(
 }
 
 /**
- * The Meta AI chat the Home button opens (#560): a working @bot chat named Meta AI, never the
- * old fixed address, which no longer answers. Null hides the button.
+ * The chat the Meta AI button opens (#560): the Meta AI address Wupp already routes to, then a
+ * working @bot Meta AI chat, then any Meta AI chat, and otherwise a new Meta AI chat. Messages
+ * sent from a new chat still go to the working address once Wupp has learned it.
  */
-internal fun findHomeMetaAiChatJid(chats: List<ChatEntity>): String? =
-    chats.firstOrNull { chat ->
-        com.wa.beastclient.core.service.MetaAiJids.isFreshBotJid(chat.jid) &&
-            com.wa.beastclient.core.service.MetaAiJids.isMetaAi(chat.jid, chat.name)
-    }?.jid
+internal fun resolveHomeMetaAiChatJid(chats: List<ChatEntity>, activeJid: String?): String {
+    val ids = com.wa.beastclient.core.service.MetaAiJids
+    activeJid?.takeIf { it.isNotBlank() && !ids.isLegacy(it) }?.let { return ids.normalizeBot(it) }
+    chats.firstOrNull { ids.isFreshBotJid(it.jid) && ids.isMetaAi(it.jid, it.name, activeJid) }?.let { return it.jid }
+    chats.firstOrNull { ids.isMetaAi(it.jid, it.name, activeJid) }?.let { return it.jid }
+    return ids.LEGACY_BOT_JID
+}
+
+/** Label for each Meta AI button place (#560). */
+@Composable
+private fun metaAiButtonPlaceLabel(place: String): String = stringResource(
+    when (place) {
+        StealthMatrixManager.META_AI_BUTTON_TOP -> R.string.settings_meta_ai_place_top
+        StealthMatrixManager.META_AI_BUTTON_OFF -> R.string.settings_meta_ai_place_off
+        else -> R.string.settings_meta_ai_place_fab
+    }
+)
 
 /** "24 hours (WhatsApp)", "3 days", "1 week", "30 days" for the "Keep statuses for" choice (#574). */
 @Composable
@@ -7033,6 +7061,7 @@ private fun ToolsVaultTab(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showClockFormatDialog by remember { mutableStateOf(false) }
     var showStatusKeepDialog by remember { mutableStateOf(false) }
+    var showMetaAiPlaceDialog by remember { mutableStateOf(false) }
     var showHideNotifGuide by remember { mutableStateOf(false) }
     var showCallingSetupDialog by remember { mutableStateOf(false) }
     var showAntiCallDialog by remember { mutableStateOf(false) }
@@ -8461,18 +8490,16 @@ private fun ToolsVaultTab(
                                 viewModel.updateGlobalStealth { c -> c.copy(hideHomeCameraShortcut = it) }
                             }
                         )
-                        ExpressiveSegmentedSwitchRow(
+                        ExpressiveSegmentedActionRow(
                             icon = Icons.Rounded.AutoAwesome,
                             title = stringResource(R.string.settings_look_meta_ai_button_title),
-                            checked = stealth.showHomeMetaAiButton,
+                            subtitle = metaAiButtonPlaceLabel(stealth.metaAiButtonPlace),
                             position = ExpressiveSegmentPosition.MIDDLE,
                             onInfoClick = {
                                 infoDialogContent = context.getString(R.string.settings_look_meta_ai_button_title) to
                                     context.getString(R.string.settings_look_meta_ai_button_subtitle)
                             },
-                            onCheckedChange = {
-                                viewModel.updateGlobalStealth { c -> c.copy(showHomeMetaAiButton = it) }
-                            }
+                            onClick = { showMetaAiPlaceDialog = true }
                         )
                         ExpressiveSegmentedSwitchRow(
                             icon = WuppGlyphs.BadgeSlash,
@@ -9257,6 +9284,63 @@ private fun ToolsVaultTab(
                 }
             },
             onDismiss = { showLanguageDialog = false }
+        )
+    }
+
+    if (showMetaAiPlaceDialog) {
+        val colors = LocalWaColors.current
+        AlertDialog(
+            onDismissRequest = { showMetaAiPlaceDialog = false },
+            containerColor = colors.elevatedBar,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textPrimary,
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_look_meta_ai_button_title),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = WuppTextSize.TitleLarge
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StealthMatrixManager.META_AI_BUTTON_PLACES.forEach { place ->
+                        val selected = place == stealth.metaAiButtonPlace
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(WuppRadius.Medium))
+                                .background(if (selected) colors.pillActiveBg else Color.Transparent)
+                                .clickable {
+                                    viewModel.updateGlobalStealth { c -> c.copy(metaAiButtonPlace = place) }
+                                    showMetaAiPlaceDialog = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = metaAiButtonPlaceLabel(place),
+                                color = if (selected) colors.pillActiveText else colors.textPrimary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = WuppTextSize.BodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = appString(R.string.home_appearance_selected),
+                                    tint = colors.accentGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMetaAiPlaceDialog = false }) {
+                    Text(stringResource(R.string.common_close), color = colors.accentGreen)
+                }
+            }
         )
     }
 

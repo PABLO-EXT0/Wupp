@@ -2187,7 +2187,7 @@
     <string name="notification_action_muted">Sohbet sessize alındı</string>
     <string name="notification_action_mute_failed">Bu sohbet sessize alınamadı</string>
     <string name="settings_look_meta_ai_button_title">Meta AI düğmesi</string>
-    <string name="settings_look_meta_ai_button_subtitle">Yeni sohbet düğmesinin üstünde küçük bir Meta AI düğmesi gösterir. Wupp’ta bir Meta AI sohbetin olduğunda görünür.</string>
+    <string name="settings_look_meta_ai_button_subtitle">Sohbetler ekranından Meta AI sohbetini açar, WhatsApp gibi. Düğmenin yerini seç ya da kapat.</string>
     <string name="chat_lists_mute_all">Bu listedeki tüm sohbetleri sessize al</string>
     <string name="chat_lists_unmute_all">Bu listedeki tüm sohbetlerin sesini aç</string>
     <plurals name="chat_lists_muted_count">
@@ -2213,4 +2213,9 @@
         <item quantity="one">%1$d gün</item>
         <item quantity="other">%1$d gün</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">Yeni sohbetin üstünde</string>
+    <string name="settings_meta_ai_place_top">Üst çubukta</string>
+    <string name="settings_meta_ai_place_off">Kapalı</string>
+    <string name="applock_notif_content_title">Kilitliyken bildirimlerde mesajları göster</string>
+    <string name="applock_notif_content_subtitle">Wupp kilitliyken bile bildirimlerde adlar ve mesaj metni görünür. Kilitli sohbetler gizli kalır.</string>
 </resources>
