@@ -9,7 +9,7 @@
         android:shortcutDisabledMessage="@string/shortcut_unavailable">
         <intent
             android:action="com.wupp.app.action.SHORTCUT_CAMERA"
-            android:targetPackage="com.wupp.app"
+            android:targetPackage="com.wupp.app.fork"
             android:targetClass="com.wa.beastclient.MainActivity" />
     </shortcut>
 
@@ -22,7 +22,7 @@
         android:shortcutDisabledMessage="@string/shortcut_unavailable">
         <intent
             android:action="com.wupp.app.action.SHORTCUT_NEW_CHAT"
-            android:targetPackage="com.wupp.app"
+            android:targetPackage="com.wupp.app.fork"
             android:targetClass="com.wa.beastclient.MainActivity" />
         <categories android:name="android.shortcut.conversation" />
     </shortcut>
@@ -36,7 +36,7 @@
         android:shortcutDisabledMessage="@string/shortcut_unavailable">
         <intent
             android:action="com.wupp.app.action.SHORTCUT_SETTINGS"
-            android:targetPackage="com.wupp.app"
+            android:targetPackage="com.wupp.app.fork"
             android:targetClass="com.wa.beastclient.MainActivity" />
     </shortcut>
 </shortcuts>

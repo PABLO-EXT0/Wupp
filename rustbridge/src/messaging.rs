@@ -2360,6 +2360,34 @@ pub(crate) fn take_outbound_media_meta(file_path: &str) -> Option<OutboundMediaM
     outbound_media_meta().lock().ok().and_then(|mut m| m.remove(file_path))
 }
 
+/// Side-channel for a sound clip attached to an outbound sticker, keyed by sticker file path
+/// and consumed once when sending.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingStickerSound {
+    pub audio_path: String,
+    pub mime_type: String,
+    pub duration_sec: u32,
+}
+
+fn outbound_sticker_sound() -> &'static std::sync::Mutex<std::collections::HashMap<String, PendingStickerSound>> {
+    static SOUND: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, PendingStickerSound>>> =
+        std::sync::OnceLock::new();
+    SOUND.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn set_outbound_sticker_sound(sticker_path: &str, sound: PendingStickerSound) {
+    if let Ok(mut map) = outbound_sticker_sound().lock() {
+        if map.len() > 64 {
+            map.clear();
+        }
+        map.insert(sticker_path.to_string(), sound);
+    }
+}
+
+pub(crate) fn take_outbound_sticker_sound(sticker_path: &str) -> Option<PendingStickerSound> {
+    outbound_sticker_sound().lock().ok().and_then(|mut m| m.remove(sticker_path))
+}
+
 pub async fn send_media_message(
     runtime: &BridgeRuntime,
     chat_jid_str: &str,
@@ -2435,6 +2463,12 @@ pub async fn send_media_message(
     });
 
     let media_meta = take_outbound_media_meta(file_path);
+    let pending_sound = if media_type == MediaType::Sticker {
+        take_outbound_sticker_sound(file_path)
+    } else {
+        None
+    };
+    let mut sent_sticker_sound: Option<wa::message::AudioMessage> = None;
     let mut message = wa::Message::default();
     match media_type {
         MediaType::Image => {
@@ -2478,6 +2512,34 @@ pub async fn send_media_message(
             stk.file_length = Some(upload.file_length);
             stk.media_key_timestamp = upload.media_key_timestamp;
             stk.mimetype = Some("image/webp".into());
+            if let Some(sound) = pending_sound {
+                let audio_path_owned = sound.audio_path.clone();
+                let audio_bytes = tokio::task::spawn_blocking(move || std::fs::read(&audio_path_owned))
+                    .await
+                    .map_err(|e| format!("read task failed for {}: {e}", sound.audio_path))?
+                    .map_err(|e| format!("failed to read sticker sound {}: {e}", sound.audio_path))?;
+                let audio_upload = client
+                    .upload(audio_bytes, MediaType::Audio, UploadOptions::default())
+                    .await
+                    .map_err(|e| format!("sticker sound upload failed: {e}"))?;
+                let mut aud = wa::message::AudioMessage::default();
+                aud.url = Some(audio_upload.url);
+                aud.direct_path = Some(audio_upload.direct_path);
+                aud.media_key = Some(audio_upload.media_key.to_vec());
+                aud.file_enc_sha256 = Some(audio_upload.file_enc_sha256.to_vec());
+                aud.file_sha256 = Some(audio_upload.file_sha256.to_vec());
+                aud.file_length = Some(audio_upload.file_length);
+                aud.media_key_timestamp = Some(audio_upload.media_key_timestamp);
+                aud.mimetype = Some(if sound.mime_type.is_empty() {
+                    "audio/ogg; codecs=opus".into()
+                } else {
+                    sound.mime_type
+                });
+                aud.seconds = (sound.duration_sec > 0).then_some(sound.duration_sec);
+                aud.ptt = Some(false);
+                sent_sticker_sound = Some(aud.clone());
+                stk.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(aud)));
+            }
             message.sticker_message = MessageField::some(stk);
         }
         MediaType::Video | MediaType::Gif => {
@@ -2631,10 +2693,22 @@ pub async fn send_media_message(
         .await
         .map_err(|e| format!("send media failed: {e}"))?;
     let sent_id = result.message_id.to_string();
-    if let (Some(mut row), Some(shared)) = (sent_copy, runtime.shared_db_arc()) {
-        row.message_id = sent_id.clone();
-        row.chat_jid = canonical_to;
-        let _ = upsert_media_meta(&shared, row).await;
+    if let Some(shared) = runtime.shared_db_arc() {
+        if let Some(mut row) = sent_copy {
+            row.message_id = sent_id.clone();
+            row.chat_jid = canonical_to.clone();
+            let _ = upsert_media_meta(&shared, row).await;
+        }
+        if let Some(ref aud) = sent_sticker_sound {
+            let row = sticker_sound_meta(
+                aud,
+                &sent_id,
+                &canonical_to,
+                &crate::client::get_own_jid(runtime),
+                true,
+            );
+            let _ = upsert_media_meta(&shared, row).await;
+        }
     }
     Ok(sent_id)
 }
@@ -3262,6 +3336,19 @@ mod tests {
         silent.sticker_message = MessageField::some(wa::message::StickerMessage::default());
         let (_, _, _, _, _, secs, _, _, _) = classify_message(&silent, "ABC", "g@g.us", "s@lid", false);
         assert_eq!(secs, 0);
+    }
+
+    #[test]
+    fn outbound_sticker_sound_is_consumed_once() {
+        let key = "/tmp/test_sticker_sound_once.webp";
+        let sound = PendingStickerSound {
+            audio_path: "/tmp/test_sound.ogg".into(),
+            mime_type: "audio/ogg; codecs=opus".into(),
+            duration_sec: 4,
+        };
+        set_outbound_sticker_sound(key, sound.clone());
+        assert_eq!(take_outbound_sticker_sound(key), Some(sound));
+        assert!(take_outbound_sticker_sound(key).is_none());
     }
 
     #[test]

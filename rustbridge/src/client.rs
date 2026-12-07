@@ -208,6 +208,11 @@ pub async fn init_client(runtime: Arc<BridgeRuntime>, files_dir: String) -> Resu
     }
 
     runtime.logged_in.store(is_logged_in, Ordering::SeqCst);
+    runtime.set_handshake_stage(if is_logged_in {
+        "INIT_RESTORE"
+    } else {
+        "INIT_UNLINKED"
+    });
     let own_jid = snap
         .pn
         .as_ref()

@@ -807,6 +807,7 @@ open class MainActivity : FragmentActivity() {
             .getBoolean("setup_completed_v1", false)
         if (setupDone && Whatsbridge.isNativeLoaded) {
             WaRealtimeService.ensureStarted(this)
+            WaRealtimeService.triggerAppOpenAvatarVaultFetch(this, force = false)
             lifecycleScope.launch {
                 WuppUpdater.onAppOpened(this@MainActivity)
             }

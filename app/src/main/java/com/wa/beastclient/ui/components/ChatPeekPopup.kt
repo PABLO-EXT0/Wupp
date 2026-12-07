@@ -136,9 +136,13 @@ internal fun resolvePeekSenderLabel(
         ).primary
         if (resolved.isNotBlank()) return resolved
     }
-    return msg.senderName
-        .ifBlank { cleanJid.substringBefore("@").substringBefore(":") }
-        .takeIf { it.isNotBlank() }
+    return com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+        jid = cleanJid,
+        explicitName = msg.senderName,
+        chatsByJid = chatsByJid,
+        contactsByJid = contactsByJid,
+        lidToPn = lidToPn
+    ).takeIf { it.isNotBlank() }
 }
 
 /**
@@ -180,6 +184,8 @@ fun ChatPeekPopupOverlay(
     showSeconds: Boolean,
     backdropState: WuppBackdropState?,
     classicMode: Boolean = LocalWuppClassicUi.current,
+    contactsByJid: Map<String, com.wa.beastclient.data.db.ContactEntity> = emptyMap(),
+    lidToPn: Map<String, String> = emptyMap(),
     onDismiss: () -> Unit,
     onOpenChat: () -> Unit,
     onToggleUnread: () -> Unit,
@@ -237,6 +243,8 @@ fun ChatPeekPopupOverlay(
                 showSeconds = showSeconds,
                 backdropState = backdropState,
                 classicMode = classicMode,
+                contactsByJid = contactsByJid,
+                lidToPn = lidToPn,
                 onOpenChat = onOpenChat,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -269,6 +277,8 @@ private fun ChatPeekPreviewCard(
     showSeconds: Boolean,
     backdropState: WuppBackdropState?,
     classicMode: Boolean,
+    contactsByJid: Map<String, com.wa.beastclient.data.db.ContactEntity>,
+    lidToPn: Map<String, String>,
     onOpenChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -325,8 +335,19 @@ private fun ChatPeekPreviewCard(
                     size = 36.dp
                 )
                 Column(modifier = Modifier.weight(1f)) {
+                    val chatTitle = remember(chat.jid, chat.name, chat.isGroup, contactsByJid, lidToPn) {
+                        val cleanJid = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.stripDevice(chat.jid)
+                        com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+                            jid = chat.jid,
+                            explicitName = chat.name,
+                            chatsByJid = mapOf(cleanJid to chat),
+                            contactsByJid = contactsByJid,
+                            lidToPn = lidToPn,
+                            isGroup = chat.isGroup
+                        )
+                    }
                     Text(
-                        text = chat.name.ifBlank { chat.jid.substringBefore("@") },
+                        text = chatTitle,
                         color = colors.textPrimary,
                         fontSize = WuppTextSize.Title,
                         fontWeight = FontWeight.SemiBold,
@@ -412,6 +433,8 @@ private fun ChatPeekPreviewCard(
                         msg = msg,
                         isGroupChat = chat.isGroup,
                         showSeconds = showSeconds,
+                        contactsByJid = contactsByJid,
+                        lidToPn = lidToPn,
                         onClick = onOpenChat
                     )
                 }
@@ -425,6 +448,8 @@ private fun ChatPeekMessageBubble(
     msg: MessageEntity,
     isGroupChat: Boolean,
     showSeconds: Boolean,
+    contactsByJid: Map<String, com.wa.beastclient.data.db.ContactEntity>,
+    lidToPn: Map<String, String>,
     onClick: () -> Unit
 ) {
     val colors = LocalWaColors.current
@@ -435,8 +460,13 @@ private fun ChatPeekMessageBubble(
         bottomEnd = 14.dp
     )
     val bubbleColor = if (msg.isFromMe) colors.outgoingBubble else colors.incomingBubble
-    val senderLabel = remember(msg.id, msg.senderName, msg.senderJid, msg.isFromMe, isGroupChat) {
-        resolvePeekSenderLabel(msg, isGroupChat)
+    val senderLabel = remember(msg.id, msg.senderName, msg.senderJid, msg.isFromMe, isGroupChat, contactsByJid, lidToPn) {
+        resolvePeekSenderLabel(
+            msg = msg,
+            isGroupChat = isGroupChat,
+            contactsByJid = contactsByJid,
+            lidToPn = lidToPn
+        )
     }
     val displayText = remember(
         msg.id,

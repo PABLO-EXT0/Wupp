@@ -41,13 +41,13 @@ class ForwardingScoreTest {
     }
 
     @Test
-    fun manyTimesForwardedMessagesGoToOneChatAtATime() {
+    fun manyTimesForwardedMessagesShareRaisedForwardLimit() {
         val plain = msg(isFromMe = false)
         val forwarded = msg(isFromMe = false, isForwarded = true, score = 4)
         val viral = msg(isFromMe = false, isForwarded = true, score = 127)
         assertFalse(WaRealtimeService.isFrequentlyForwarded(forwarded))
         assertTrue(WaRealtimeService.isFrequentlyForwarded(viral))
         assertEquals(WaRealtimeService.MAX_FORWARD_RECIPIENTS, WaRealtimeService.forwardRecipientLimit(listOf(plain, forwarded)))
-        assertEquals(1, WaRealtimeService.forwardRecipientLimit(listOf(plain, viral)))
+        assertEquals(WaRealtimeService.MAX_FORWARD_RECIPIENTS, WaRealtimeService.forwardRecipientLimit(listOf(plain, viral)))
     }
 }

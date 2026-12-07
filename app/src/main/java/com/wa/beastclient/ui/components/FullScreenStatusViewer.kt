@@ -229,7 +229,9 @@ fun FullScreenStatusViewer(
     onAddStatus: (() -> Unit)? = null,
     viewersFor: ((String) -> kotlinx.coroutines.flow.Flow<List<StatusViewer>>)? = null,
     viewerIdentityFor: (StatusViewer) -> StatusViewerIdentity = { StatusViewerIdentity(it.jid.substringBefore("@"), null) },
-    onOpenSenderProfile: ((senderJid: String) -> Unit)? = null
+    onOpenSenderProfile: ((senderJid: String) -> Unit)? = null,
+    isSenderMuted: (String) -> Boolean = { false },
+    onToggleMuteSender: ((senderJid: String, currentlyMuted: Boolean) -> Unit)? = null
 ) {
     val nonEmptyGroups = remember(groups) { groups.filter { it.items.isNotEmpty() } }
     if (nonEmptyGroups.isEmpty()) {
@@ -385,7 +387,9 @@ fun FullScreenStatusViewer(
                     onAddStatus = onAddStatus,
                     viewersFor = viewersFor,
                     viewerIdentityFor = viewerIdentityFor,
-                    onOpenSenderProfile = onOpenSenderProfile
+                    onOpenSenderProfile = onOpenSenderProfile,
+                    isSenderMuted = isSenderMuted,
+                    onToggleMuteSender = onToggleMuteSender
                 )
             }
         }
@@ -412,7 +416,9 @@ private fun StatusGroupPage(
     onAddStatus: (() -> Unit)?,
     viewersFor: ((String) -> kotlinx.coroutines.flow.Flow<List<StatusViewer>>)?,
     viewerIdentityFor: (StatusViewer) -> StatusViewerIdentity,
-    onOpenSenderProfile: ((senderJid: String) -> Unit)? = null
+    onOpenSenderProfile: ((senderJid: String) -> Unit)? = null,
+    isSenderMuted: (String) -> Boolean = { false },
+    onToggleMuteSender: ((senderJid: String, currentlyMuted: Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val statuses = group.items
@@ -840,6 +846,22 @@ private fun StatusGroupPage(
                                     showOverflow = false
                                     onReply(current)
                                     onDismiss()
+                                }
+                            )
+                        }
+                        if (!group.isOwn && onToggleMuteSender != null) {
+                            val senderMuted = isSenderMuted(group.senderJid)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (senderMuted) "Unmute statuses" else "Mute statuses",
+                                        color = Color.White
+                                    )
+                                },
+                                onClick = {
+                                    showOverflow = false
+                                    onToggleMuteSender(group.senderJid, senderMuted)
+                                    if (!senderMuted) onDismiss()
                                 }
                             )
                         }

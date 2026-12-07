@@ -26,6 +26,9 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
@@ -82,6 +85,159 @@ object EagerMediaVault {
     fun viewOnceVaultDir(context: Context): File = File(AccountManager.dataDir(context), "vault/viewonce").apply { mkdirs() }
     fun statusVaultDir(context: Context): File = File(AccountManager.dataDir(context), "vault/status").apply { mkdirs() }
     fun avatarVaultDir(context: Context): File = File(AccountManager.dataDir(context), "vault/avatars").apply { mkdirs() }
+
+    const val AVATAR_HD_MIN_DIMENSION_PX = 300
+
+    internal fun imageMaxDimensionPx(file: File): Int = runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        maxOf(opts.outWidth, opts.outHeight).coerceAtLeast(0)
+    }.getOrDefault(0)
+
+    internal fun isLowResAvatarFile(
+        file: File,
+        measureMaxDim: (File) -> Int = ::imageMaxDimensionPx
+    ): Boolean = measureMaxDim(file) in 1 until AVATAR_HD_MIN_DIMENSION_PX
+
+    internal fun isHdAvatarFile(
+        file: File,
+        measureMaxDim: (File) -> Int = ::imageMaxDimensionPx
+    ): Boolean = measureMaxDim(file) >= AVATAR_HD_MIN_DIMENSION_PX
+
+    private fun extractAvatarVaultJidKey(file: File): String? {
+        val stem = file.nameWithoutExtension
+        val firstSep = stem.indexOf("__")
+        if (firstSep < 0) return null
+        val rest = stem.substring(firstSep + 2)
+        val secondSep = rest.indexOf("__")
+        if (secondSep <= 0) return null
+        return rest.substring(0, secondSep)
+    }
+
+    /**
+     * Archives a contact profile picture into [vaultDir] keyed by contact identity and SHA-256 hash.
+     * Skips pixelated preview thumbnails unless [allowLowRes] is true, and deletes any previously
+     * saved low-resolution previews for the same contact once an HD photo is present.
+     */
+    internal fun archiveAvatarFileToDir(
+        vaultDir: File,
+        sourceFile: File,
+        jid: String,
+        displayName: String,
+        timestampMs: Long = System.currentTimeMillis(),
+        allowLowRes: Boolean = false,
+        measureMaxDim: (File) -> Int = ::imageMaxDimensionPx
+    ): File? {
+        if (!sourceFile.exists() || !sourceFile.isFile || sourceFile.length() <= 0L) return null
+        if (!vaultDir.exists()) vaultDir.mkdirs()
+
+        val sourceDim = measureMaxDim(sourceFile)
+        val sourceIsLowRes = sourceDim in 1 until AVATAR_HD_MIN_DIMENSION_PX
+        if (!allowLowRes && sourceIsLowRes) return null
+
+        val shortHash = runCatching { computeSha256(sourceFile).take(12) }.getOrNull()
+            ?.takeIf { it.length == 12 } ?: return null
+        val jidKey = jid.substringBefore("@")
+            .replace(Regex("[^A-Za-z0-9_-]+"), "_")
+            .trim('_')
+            .ifBlank { "contact" }
+            .take(32)
+
+        val existing = vaultDir.listFiles()?.firstOrNull { file ->
+            file.isFile &&
+                file.length() > 0L &&
+                file.name.contains("__${jidKey}__") &&
+                file.nameWithoutExtension.endsWith("__$shortHash")
+        }
+        val savedFile = if (existing != null) {
+            existing
+        } else {
+            val safeName = displayName.trim()
+                .ifBlank { jidKey }
+                .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+                .replace(Regex("__+"), "_")
+                .trim('.', '_')
+                .ifBlank { jidKey }
+                .take(36)
+            val ext = sourceFile.extension.lowercase()
+                .replace(Regex("[^a-z0-9]"), "")
+                .ifBlank { "jpg" }
+            val tsStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+                .format(Date(timestampMs.coerceAtLeast(1L)))
+            val outFile = File(vaultDir, "${safeName}__${jidKey}__${tsStamp}__${shortHash}.$ext")
+            runCatching {
+                sourceFile.copyTo(outFile, overwrite = true)
+                outFile.setLastModified(timestampMs.coerceAtLeast(1L))
+                outFile
+            }.getOrNull() ?: return null
+        }
+
+        if (!sourceIsLowRes) {
+            vaultDir.listFiles()?.forEach { other ->
+                if (other.isFile &&
+                    other.absolutePath != savedFile.absolutePath &&
+                    other.name.contains("__${jidKey}__") &&
+                    isLowResAvatarFile(other, measureMaxDim)
+                ) {
+                    runCatching { other.delete() }
+                }
+            }
+        }
+        return savedFile
+    }
+
+    /** Deletes low-res (<300px) archived avatars whenever an HD copy exists for that contact. */
+    internal fun pruneLowResAvatarsInDir(
+        vaultDir: File,
+        measureMaxDim: (File) -> Int = ::imageMaxDimensionPx
+    ): Int {
+        val files = vaultDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+        if (files.isEmpty()) return 0
+        var deleted = 0
+        files.groupBy { extractAvatarVaultJidKey(it) ?: it.nameWithoutExtension.substringBefore("__") }
+            .values
+            .forEach { group ->
+                if (group.any { isHdAvatarFile(it, measureMaxDim) }) {
+                    group.forEach { candidate ->
+                        if (isLowResAvatarFile(candidate, measureMaxDim) && runCatching { candidate.delete() }.getOrDefault(false)) {
+                            deleted++
+                        }
+                    }
+                }
+            }
+        return deleted
+    }
+
+    fun pruneLowResAvatarsInVault(context: Context): Int =
+        pruneLowResAvatarsInDir(avatarVaultDir(context))
+
+    /** Archives [sourcePath] into the active account's `vault/avatars/` directory if non-empty. */
+    fun archiveAvatarToVault(
+        context: Context,
+        sourcePath: String?,
+        jid: String,
+        displayName: String,
+        timestampMs: Long = System.currentTimeMillis(),
+        allowLowRes: Boolean = false
+    ): File? {
+        val cleanPath = sourcePath?.trim().orEmpty()
+        if (cleanPath.isBlank()) return null
+        return archiveAvatarFileToDir(
+            vaultDir = avatarVaultDir(context),
+            sourceFile = File(cleanPath),
+            jid = jid,
+            displayName = displayName,
+            timestampMs = timestampMs,
+            allowLowRes = allowLowRes
+        )
+    }
+
+    /** Extracts a readable contact name from an archived avatar filename. */
+    fun parseAvatarVaultDisplayTitle(file: File): String {
+        val stem = file.nameWithoutExtension
+        val firstSegment = stem.substringBefore("__")
+        return firstSegment.replace('_', ' ').trim().ifBlank { stem }
+    }
     fun callRecordingsVaultDir(context: Context): File = File(AccountManager.dataDir(context), "vault/calls").apply { mkdirs() }
     fun customVaultRootDir(context: Context): File = File(AccountManager.dataDir(context), "vault/custom").apply { mkdirs() }
     fun customStickersDir(context: Context): File = File(AccountManager.dataDir(context), "stickers/custom").apply { mkdirs() }

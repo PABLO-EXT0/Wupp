@@ -45,7 +45,7 @@ class MessageForwardingTest {
     }
 
     @Test
-    fun normalizeForwardTargetsDeduplicatesSkipsChannelsBroadcastsAndCapsAtFive() {
+    fun normalizeForwardTargetsDeduplicatesSkipsChannelsBroadcastsAndAllowsAboveFive() {
         val normalized = WaRealtimeService.normalizeForwardTargetJids(
             listOf(
                 "111@s.whatsapp.net",
@@ -56,7 +56,8 @@ class MessageForwardingTest {
                 "333@s.whatsapp.net",
                 "444@s.whatsapp.net",
                 "555@s.whatsapp.net",
-                "666@s.whatsapp.net"
+                "666@s.whatsapp.net",
+                "777@s.whatsapp.net"
             )
         )
         assertEquals(
@@ -65,10 +66,29 @@ class MessageForwardingTest {
                 "222@g.us",
                 "333@s.whatsapp.net",
                 "444@s.whatsapp.net",
-                "555@s.whatsapp.net"
+                "555@s.whatsapp.net",
+                "666@s.whatsapp.net",
+                "777@s.whatsapp.net"
             ),
             normalized
         )
+        assertEquals(50, WaRealtimeService.MAX_FORWARD_RECIPIENTS)
+    }
+
+    @Test
+    fun chunkForwardTargetsSplitsIntoBatchesOfFiveAndJitterIsBounded() {
+        val targets = (1..12).map { "$it@s.whatsapp.net" }
+        val batches = WaRealtimeService.chunkForwardTargets(targets)
+        assertEquals(3, batches.size)
+        assertEquals(5, batches[0].size)
+        assertEquals(5, batches[1].size)
+        assertEquals(2, batches[2].size)
+
+        val rng = kotlin.random.Random(42)
+        repeat(50) {
+            val jitter = WaRealtimeService.forwardBatchJitterMs(rng)
+            assertTrue("Expected 500..1200ms jitter, got $jitter", jitter in 500L..1200L)
+        }
     }
 
     @Test

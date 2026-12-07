@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
@@ -59,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -151,12 +153,14 @@ fun FullScreenMediaViewer(
     onSaveToGallery: (MessageEntity) -> Unit,
     onReply: ((MessageEntity) -> Unit)? = null,
     onQuickReaction: ((MessageEntity, String) -> Unit)? = null,
+    onMarkViewOnceSeen: ((MessageEntity) -> Unit)? = null,
     gallery: List<MessageEntity> = emptyList(),
     senderDisplayNameFor: (MessageEntity) -> String = { senderDisplayName },
     /** Where the tapped bubble is on screen. The photo grows out of it and shrinks back on close. */
     originBounds: androidx.compose.ui.geometry.Rect? = null
 ) {
-    val pages = remember(msg.id, gallery) { resolveLightboxPages(msg, gallery) }
+    val pages = remember(msg, gallery) { resolveLightboxPages(msg, gallery) }
+    val locallyMarkedSeenIds = remember { mutableStateMapOf<String, Boolean>() }
     val pagerState = rememberPagerState(
         initialPage = resolveLightboxStartIndex(pages, msg.id),
         pageCount = { pages.size }
@@ -390,6 +394,49 @@ fun FullScreenMediaViewer(
                                     )
                                 }
                             }
+                        }
+                    }
+                    if (current.isViewOnce && !current.isFromMe && onMarkViewOnceSeen != null) {
+                        val isMarkedSeen = current.viewOnceState == "STRIPPED" || locallyMarkedSeenIds[current.id] == true
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (isMarkedSeen) Color(0xFF0E2C1F) else darkOrbBg)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isMarkedSeen) Color(0xFF2BC46D).copy(alpha = 0.55f) else darkOrbBorder,
+                                    shape = CircleShape
+                                )
+                                .then(
+                                    if (!isMarkedSeen) {
+                                        Modifier.clickable {
+                                            locallyMarkedSeenIds[current.id] = true
+                                            onMarkViewOnceSeen(current)
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DoneAll,
+                                contentDescription = null,
+                                tint = if (isMarkedSeen) Color(0xFF53BDEB) else Color(0xFF2BC46D),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (isMarkedSeen) R.string.view_once_marked_as_seen else R.string.view_once_mark_as_seen
+                                ),
+                                color = Color.White,
+                                fontSize = WuppTextSize.Caption,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                     if (mediaFile != null) {

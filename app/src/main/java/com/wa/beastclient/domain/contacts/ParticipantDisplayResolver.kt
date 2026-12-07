@@ -29,7 +29,8 @@ object ParticipantDisplayResolver {
         val atIdx = trimmed.indexOf('@')
         if (atIdx <= 0) return trimmed
         val user = trimmed.substring(0, atIdx).substringBefore(':')
-        val server = trimmed.substring(atIdx + 1)
+        val rawServer = trimmed.substring(atIdx + 1)
+        val server = if (rawServer.equals("c.us", ignoreCase = true)) "s.whatsapp.net" else rawServer
         return if (user.isNotBlank() && server.isNotBlank()) "$user@$server" else trimmed
     }
 
@@ -260,6 +261,63 @@ object ParticipantDisplayResolver {
     fun formatUnresolvedLidLabel(rawJid: String): String {
         val tail = stripDevice(rawJid).substringBefore("@").takeLast(4)
         return if (tail.isNotBlank()) "~ User · …$tail" else "~ User"
+    }
+
+    /**
+     * Strict display name resolution across chat headers, chat lists, forward pickers, and group rows:
+     * Saved Address Book Name -> Chat / Verified Name -> Pushname -> Formatted Phone Number ->
+     * `~ User · …XXXX` (never raw `@c.us`, `@s.whatsapp.net`, or `@lid` strings).
+     */
+    fun resolveDisplayName(
+        jid: String,
+        explicitName: String = "",
+        chatsByJid: Map<String, ChatEntity> = emptyMap(),
+        contactsByJid: Map<String, ContactEntity> = emptyMap(),
+        lidToPn: Map<String, String> = emptyMap(),
+        isGroup: Boolean = false
+    ): String {
+        val cleanJid = stripDevice(jid)
+        if (isGroup ||
+            cleanJid.endsWith("@g.us", ignoreCase = true) ||
+            DeviceContactFallbackResolver.isGroupJidLikeIdentifier(cleanJid)
+        ) {
+            val chatName = chatsByJid[cleanJid]?.name?.trim().orEmpty()
+                .ifBlank { chatsByJid[jid.trim()]?.name?.trim().orEmpty() }
+            if (chatName.isNotBlank() &&
+                !chatName.equals(cleanJid, ignoreCase = true) &&
+                !chatName.endsWith("@g.us", ignoreCase = true) &&
+                chatName != cleanJid.substringBefore("@")
+            ) {
+                return chatName
+            }
+            val cleanExplicit = explicitName.trim()
+            if (cleanExplicit.isNotBlank() &&
+                !cleanExplicit.equals(cleanJid, ignoreCase = true) &&
+                !cleanExplicit.endsWith("@g.us", ignoreCase = true) &&
+                cleanExplicit != cleanJid.substringBefore("@")
+            ) {
+                return cleanExplicit
+            }
+            return "Group"
+        }
+        if (cleanJid.endsWith("@newsletter", ignoreCase = true)) {
+            val chName = chatsByJid[cleanJid]?.name?.trim().orEmpty()
+                .ifBlank { chatsByJid[jid.trim()]?.name?.trim().orEmpty() }
+                .ifBlank { explicitName.trim() }
+            if (chName.isNotBlank() && !chName.endsWith("@newsletter", ignoreCase = true)) {
+                return chName
+            }
+            return "Channel"
+        }
+        return resolve(
+            rawJidOrText = cleanJid,
+            explicitName = explicitName,
+            isSelf = false,
+            chatsByJid = chatsByJid,
+            contactsByJid = contactsByJid,
+            lidToPn = lidToPn,
+            prefixPushWithTilde = false
+        ).primary
     }
 
     fun resolve(

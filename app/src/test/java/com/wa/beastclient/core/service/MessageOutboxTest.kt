@@ -67,11 +67,53 @@ class MessageOutboxTest {
                 waveformCsv = "",
                 forwardingScore = 127,
                 reuseMediaFromId = "3EB0SOURCE"
+            ),
+            OutboxSend.Media(
+                chatJid = "123@s.whatsapp.net",
+                filePath = "/data/media/sticker_1.webp",
+                mimeType = "image/webp",
+                caption = "",
+                wireMode = "sticker",
+                isVoiceNote = false,
+                durationSec = 4,
+                waveformCsv = "",
+                soundPath = "/data/media/sticker_sound_1.ogg",
+                soundMimeType = "audio/ogg; codecs=opus",
+                soundDurationSec = 4
             )
         )
         for (send in sends) {
             assertEquals(send, OutboxSend.fromJson(send.kind, send.toJson()))
         }
+    }
+
+    @Test
+    fun soundStickerFieldsRoundTripAndDefaultSafely() {
+        val withSound = OutboxSend.Media(
+            chatJid = "123@s.whatsapp.net",
+            filePath = "/data/media/s.webp",
+            mimeType = "image/webp",
+            caption = "",
+            wireMode = "sticker",
+            isVoiceNote = false,
+            durationSec = 6,
+            waveformCsv = "",
+            soundPath = "/data/media/s_sound.mp3",
+            soundMimeType = "audio/mpeg",
+            soundDurationSec = 6
+        )
+        val decoded = OutboxSend.fromJson(withSound.kind, withSound.toJson()) as OutboxSend.Media
+        assertEquals("/data/media/s_sound.mp3", decoded.soundPath)
+        assertEquals("audio/mpeg", decoded.soundMimeType)
+        assertEquals(6, decoded.soundDurationSec)
+
+        val legacy = OutboxSend.fromJson(
+            OutboxSend.KIND_MEDIA,
+            """{"chatJid":"123@s.whatsapp.net","filePath":"/data/media/s.webp"}"""
+        ) as OutboxSend.Media
+        assertEquals("", legacy.soundPath)
+        assertEquals("", legacy.soundMimeType)
+        assertEquals(0, legacy.soundDurationSec)
     }
 
     @Test

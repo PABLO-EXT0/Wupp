@@ -1614,6 +1614,31 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSetOutbo
     );
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSetOutboundStickerSound<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    sticker_path: JString<'a>,
+    audio_path: JString<'a>,
+    audio_mime: JString<'a>,
+    duration_sec: jint,
+) {
+    let sp = jstr(&mut env, &sticker_path);
+    let ap = jstr(&mut env, &audio_path);
+    let am = jstr(&mut env, &audio_mime);
+    if sp.is_empty() || ap.is_empty() {
+        return;
+    }
+    messaging::set_outbound_sticker_sound(
+        &sp,
+        messaging::PendingStickerSound {
+            audio_path: ap,
+            mime_type: am,
+            duration_sec: duration_sec.max(0) as u32,
+        },
+    );
+}
+
 /// Posts a status from Wupp (#496). Returns {"id", "recipients"} JSON, or throws with an
 /// error code (see `status_post::ERR_*`) the app turns into a plain message.
 #[unsafe(no_mangle)]

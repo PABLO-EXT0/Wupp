@@ -14,7 +14,10 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,11 +47,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,7 +74,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,11 +104,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.wa.beastclient.data.media.StickerSoundPlayer
 import com.wa.beastclient.ui.theme.LocalWaColors
 import com.wa.beastclient.ui.theme.contrastingContentColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -422,16 +434,52 @@ private fun renderStudioStickerBitmap(
     return applyWhiteDieCutOutline(rawLayer).also { rawLayer.recycle() }
 }
 
+private const val STUDIO_PREVIEW_SOUND_ID = "__sticker_studio_preview__"
+
+private fun resolveAudioDisplayName(context: Context, uri: Uri): String {
+    if (uri.scheme == "file") return File(uri.path.orEmpty()).name
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0).orEmpty() else ""
+        }.orEmpty()
+    }.getOrDefault("")
+}
+
+private fun stageAudioPreviewAndDuration(context: Context, uri: Uri): Pair<File?, Int> {
+    val previewFile = File(context.cacheDir, "studio_sound_preview_${System.currentTimeMillis()}")
+    val copied = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(previewFile).use { output -> input.copyTo(output) }
+        }
+        previewFile.exists() && previewFile.length() > 0L
+    }.getOrDefault(false)
+    if (!copied) {
+        runCatching { previewFile.delete() }
+        return null to 0
+    }
+    val retriever = MediaMetadataRetriever()
+    val durationSec = try {
+        retriever.setDataSource(previewFile.absolutePath)
+        val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        if (ms > 0L) ((ms + 500L) / 1000L).toInt().coerceAtLeast(1) else 0
+    } catch (_: Throwable) {
+        0
+    } finally {
+        runCatching { retriever.release() }
+    }
+    return previewFile to durationSec
+}
+
 /**
  * Full offline Sticker Studio dialog for creating 512x512 WebP stickers from photos, text/emoji,
- * or freehand drawing, with local corner-matched background removal and die-cut outlines.
+ * or freehand drawing, with local corner-matched background removal, die-cut outlines, and optional sound.
  */
 @Composable
 fun StickerStudioDialog(
     initialPhotoUri: Uri? = null,
     canSendNow: Boolean = false,
-    onSaveToPack: (Bitmap, String) -> Unit,
-    onSaveAndSend: ((Bitmap, String) -> Unit)? = null,
+    onSaveToPack: (Bitmap, String, Uri?) -> Unit,
+    onSaveAndSend: ((Bitmap, String, Uri?) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -453,12 +501,82 @@ fun StickerStudioDialog(
     var activeStrokePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
+    var soundUri by remember { mutableStateOf<Uri?>(null) }
+    var soundDisplayName by remember { mutableStateOf("") }
+    var soundDurationSec by remember { mutableIntStateOf(0) }
+    var soundPreviewPath by remember { mutableStateOf<String?>(null) }
+    val playingSoundId by StickerSoundPlayer.playingId.collectAsState()
+    val isSoundPreviewPlaying = playingSoundId == STUDIO_PREVIEW_SOUND_ID
+
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { picked ->
         if (picked != null) {
             photoUri = picked
             sourceMode = StickerStudioSource.PHOTO
+        }
+    }
+
+    val soundPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { picked ->
+        if (picked != null) {
+            StickerSoundPlayer.stopIfPlaying(STUDIO_PREVIEW_SOUND_ID)
+            soundUri = picked
+        }
+    }
+
+    val whatsAppImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    com.wa.beastclient.data.media.CustomStickerStore.getInstance(context)
+                        .importWebpStickersFromTreeUri(treeUri)
+                }
+                res.onSuccess { summary ->
+                    val msg = if (summary.importedCount > 0) {
+                        "Imported ${summary.importedCount} WhatsApp stickers"
+                    } else {
+                        "No new stickers found (${summary.skippedCount} already imported)"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Failed to import stickers", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(soundUri) {
+        val currentUri = soundUri
+        if (currentUri == null) {
+            soundDisplayName = ""
+            soundDurationSec = 0
+            soundPreviewPath = null
+        } else {
+            val (name, staged) = withContext(Dispatchers.IO) {
+                resolveAudioDisplayName(context, currentUri) to stageAudioPreviewAndDuration(context, currentUri)
+            }
+            soundDisplayName = name
+            soundPreviewPath = staged.first?.absolutePath
+            soundDurationSec = staged.second
+        }
+    }
+
+    DisposableEffect(soundPreviewPath) {
+        val pathToClean = soundPreviewPath
+        onDispose {
+            if (pathToClean != null) {
+                runCatching { File(pathToClean).delete() }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            StickerSoundPlayer.stopIfPlaying(STUDIO_PREVIEW_SOUND_ID)
         }
     }
 
@@ -856,6 +974,115 @@ fun StickerStudioDialog(
                     )
                 }
 
+                // Optional Sound Attachment
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            soundPicker.launch(arrayOf("audio/mpeg", "audio/ogg", "audio/wav", "audio/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (soundUri == null) {
+                                stringResource(R.string.sticker_studio_attach_sound)
+                            } else {
+                                stringResource(R.string.sticker_studio_change_sound)
+                            },
+                            fontSize = WuppTextSize.BodySmall
+                        )
+                    }
+
+                    if (soundUri != null) {
+                        Surface(
+                            shape = RoundedCornerShape(WuppRadius.Large),
+                            color = colors.pillInactiveBg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        val previewPath = soundPreviewPath
+                                        if (isSoundPreviewPlaying) {
+                                            StickerSoundPlayer.stop()
+                                        } else if (!previewPath.isNullOrBlank()) {
+                                            StickerSoundPlayer.play(context, STUDIO_PREVIEW_SOUND_ID, previewPath)
+                                        }
+                                    },
+                                    enabled = !soundPreviewPath.isNullOrBlank(),
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSoundPreviewPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                        contentDescription = appString(
+                                            if (isSoundPreviewPlaying) R.string.sticker_studio_stop_sound
+                                            else R.string.sticker_studio_preview_sound
+                                        ),
+                                        tint = colors.accentGreen,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = soundDisplayName.ifBlank { stringResource(R.string.sticker_studio_sound_attached) },
+                                        color = colors.textPrimary,
+                                        fontSize = WuppTextSize.BodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                    if (soundDurationSec > 0) {
+                                        Text(
+                                            text = "${soundDurationSec}s",
+                                            color = colors.textSecondary,
+                                            fontSize = WuppTextSize.Caption
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        StickerSoundPlayer.stopIfPlaying(STUDIO_PREVIEW_SOUND_ID)
+                                        soundUri = null
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.sticker_studio_remove_sound),
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            whatsAppImportLauncher.launch(
+                                com.wa.beastclient.data.media.CustomStickerStore.whatsAppStickersInitialTreeUri()
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Extract stickers from WhatsApp folder",
+                            fontSize = WuppTextSize.BodySmall
+                        )
+                    }
+                }
+
                 // Actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -863,6 +1090,8 @@ fun StickerStudioDialog(
                 ) {
                     OutlinedButton(
                         onClick = {
+                            StickerSoundPlayer.stopIfPlaying(STUDIO_PREVIEW_SOUND_ID)
+                            val attachedSound = soundUri
                             scope.launch {
                                 val finalBmp = withContext(Dispatchers.Default) {
                                     renderStudioStickerBitmap(
@@ -878,7 +1107,9 @@ fun StickerStudioDialog(
                                         drawCanvasPx = drawCanvasSize
                                     )
                                 }
-                                onSaveToPack(finalBmp, captionText.ifBlank { "Studio Sticker" })
+                                withContext(Dispatchers.IO) {
+                                    onSaveToPack(finalBmp, captionText.ifBlank { "Studio Sticker" }, attachedSound)
+                                }
                                 onDismiss()
                             }
                         },
@@ -889,6 +1120,8 @@ fun StickerStudioDialog(
                     if (canSendNow && onSaveAndSend != null) {
                         Button(
                             onClick = {
+                                StickerSoundPlayer.stopIfPlaying(STUDIO_PREVIEW_SOUND_ID)
+                                val attachedSound = soundUri
                                 scope.launch {
                                     val finalBmp = withContext(Dispatchers.Default) {
                                         renderStudioStickerBitmap(
@@ -904,7 +1137,7 @@ fun StickerStudioDialog(
                                             drawCanvasPx = drawCanvasSize
                                         )
                                     }
-                                    onSaveAndSend(finalBmp, captionText.ifBlank { "Studio Sticker" })
+                                    onSaveAndSend(finalBmp, captionText.ifBlank { "Studio Sticker" }, attachedSound)
                                     onDismiss()
                                 }
                             },

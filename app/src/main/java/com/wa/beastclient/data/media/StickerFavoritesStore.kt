@@ -17,8 +17,22 @@ data class FavoriteStickerRecord(
     val filePath: String,
     val originalPath: String,
     val messageId: String,
-    val addedAt: Long
+    val addedAt: Long,
+    val soundPath: String = "",
+    val soundMimeType: String = "",
+    val soundDurationSec: Int = 0
 )
+
+internal fun inferStickerAudioMimeType(filePath: String, fallback: String = "audio/ogg; codecs=opus"): String {
+    val ext = File(filePath).extension.lowercase()
+    return when (ext) {
+        "ogg", "opus" -> "audio/ogg; codecs=opus"
+        "mp3" -> "audio/mpeg"
+        "m4a", "mp4", "aac" -> "audio/mp4"
+        "wav" -> "audio/wav"
+        else -> fallback.ifBlank { "audio/ogg; codecs=opus" }
+    }
+}
 
 /**
  * Collects all non-blank lookup keys for a sticker so blank SHA-256 values never match falsely.
@@ -123,11 +137,16 @@ class StickerFavoritesStore private constructor(context: Context) {
     fun toggleFavoriteSticker(
         sha256: String?,
         localPath: String?,
-        messageId: String?
+        messageId: String?,
+        soundPath: String? = null,
+        soundMimeType: String? = null,
+        soundDurationSec: Int = 0
     ): Boolean {
         val cleanSha = sha256?.trim().orEmpty()
         val cleanPath = localPath?.trim().orEmpty()
         val cleanId = messageId?.trim().orEmpty()
+        val cleanSoundPath = soundPath?.trim().orEmpty()
+        val cleanSoundMime = soundMimeType?.trim().orEmpty()
         val candidateKeys = collectStickerLookupKeys(cleanSha, cleanPath, cleanId)
         if (candidateKeys.isEmpty()) return false
 
@@ -155,6 +174,7 @@ class StickerFavoritesStore private constructor(context: Context) {
                     )
                 )
                 deleteManagedCopyIfOwned(rec.filePath)
+                deleteManagedCopyIfOwned(rec.soundPath)
             }
             val nextRecords = currentRecords.filterNot { it in matchingRecords }
             val nextPrefsKeys = loadFavoriteKeys().filterNot { it in keysToRemove }.toSet()
@@ -166,6 +186,12 @@ class StickerFavoritesStore private constructor(context: Context) {
         } else {
             val primaryKey = cleanSha.ifBlank { cleanPath.ifBlank { cleanId } }
             val persistedPath = persistStickerCopy(primaryKey, cleanPath)
+            val persistedSoundPath = persistSoundCopy(primaryKey, cleanSoundPath)
+            val resolvedSoundMime = if (persistedSoundPath.isNotBlank()) {
+                cleanSoundMime.ifBlank { inferStickerAudioMimeType(persistedSoundPath) }
+            } else {
+                ""
+            }
             val resolvedSha = cleanSha.ifBlank {
                 persistedPath.takeIf { it.isNotBlank() }?.let { path ->
                     runCatching { EagerMediaVault.computeSha256(File(path)) }.getOrDefault("")
@@ -177,7 +203,10 @@ class StickerFavoritesStore private constructor(context: Context) {
                 filePath = persistedPath.ifBlank { cleanPath },
                 originalPath = cleanPath,
                 messageId = cleanId,
-                addedAt = System.currentTimeMillis()
+                addedAt = System.currentTimeMillis(),
+                soundPath = persistedSoundPath,
+                soundMimeType = resolvedSoundMime,
+                soundDurationSec = if (persistedSoundPath.isNotBlank()) soundDurationSec.coerceAtLeast(1) else soundDurationSec.coerceAtLeast(0)
             )
             val dedupedExisting = currentRecords.filterNot { rec ->
                 (resolvedSha.isNotBlank() && rec.sha256 == resolvedSha) ||
@@ -238,16 +267,90 @@ class StickerFavoritesStore private constructor(context: Context) {
                     extraPaths = listOf(rec.key, rec.originalPath)
                 )
             )
-            deleteManagedCopyIfOwned(rec.filePath)
+                deleteManagedCopyIfOwned(rec.filePath)
+                deleteManagedCopyIfOwned(rec.soundPath)
+            }
+            val nextRecords = currentRecords.filterNot { it in matchingRecords }
+            if (matchingRecords.isNotEmpty()) {
+                saveManifest(nextRecords)
+                _records.value = nextRecords
+            }
+            val nextPrefsKeys = loadFavoriteKeys().filterNot { it in keysToRemove }.toSet()
+            prefs.edit().putStringSet(KEY_FAVORITES, nextPrefsKeys).apply()
+            _favorites.value = mergeKeys(nextPrefsKeys, nextRecords)
         }
-        val nextRecords = currentRecords.filterNot { it in matchingRecords }
-        if (matchingRecords.isNotEmpty()) {
+
+    fun attachSoundByMessageId(
+        messageId: String,
+        sourceSoundPath: String,
+        soundMimeType: String = "",
+        soundDurationSec: Int = 0
+    ) {
+        val cleanId = messageId.trim()
+        val cleanSound = sourceSoundPath.trim()
+        if (cleanId.isBlank() || cleanSound.isBlank()) return
+        val currentRecords = _records.value
+        var changed = false
+        val nextRecords = currentRecords.map { rec ->
+            if (rec.messageId == cleanId) {
+                val persisted = persistSoundCopy(rec.key, cleanSound)
+                if (persisted.isNotBlank()) {
+                    changed = true
+                    val mime = soundMimeType.trim().ifBlank { inferStickerAudioMimeType(persisted) }
+                    val dur = maxOf(rec.soundDurationSec, soundDurationSec).coerceAtLeast(1)
+                    rec.copy(soundPath = persisted, soundMimeType = mime, soundDurationSec = dur)
+                } else {
+                    rec
+                }
+            } else {
+                rec
+            }
+        }
+        if (changed) {
             saveManifest(nextRecords)
             _records.value = nextRecords
         }
-        val nextPrefsKeys = loadFavoriteKeys().filterNot { it in keysToRemove }.toSet()
-        prefs.edit().putStringSet(KEY_FAVORITES, nextPrefsKeys).apply()
-        _favorites.value = mergeKeys(nextPrefsKeys, nextRecords)
+    }
+
+    fun findFavoriteSound(
+        sha256: String?,
+        localPath: String?,
+        messageId: String?
+    ): Triple<String, String, Int>? {
+        val lookupKeys = collectStickerLookupKeys(sha256, localPath, messageId)
+        if (lookupKeys.isEmpty()) return null
+        val match = _records.value.firstOrNull { rec ->
+            val recKeys = collectStickerLookupKeys(
+                sha256 = rec.sha256,
+                localPath = rec.filePath,
+                messageId = rec.messageId,
+                extraPaths = listOf(rec.key, rec.originalPath)
+            )
+            recKeys.any { it in lookupKeys } &&
+                rec.soundPath.isNotBlank() &&
+                File(rec.soundPath).let { it.exists() && it.length() > 0L }
+        } ?: return null
+        val mime = match.soundMimeType.ifBlank { inferStickerAudioMimeType(match.soundPath) }
+        return Triple(match.soundPath, mime, match.soundDurationSec.coerceAtLeast(1))
+    }
+
+    private fun persistSoundCopy(primaryKey: String, sourceSoundPath: String): String {
+        if (sourceSoundPath.isBlank()) return ""
+        return runCatching {
+            val src = File(sourceSoundPath)
+            if (!src.exists() || src.length() <= 0L) return ""
+            val dir = favoritesDir
+            if (!dir.exists()) dir.mkdirs()
+            if (src.parentFile?.canonicalPath == dir.canonicalPath) {
+                return src.absolutePath
+            }
+            val ext = src.extension.lowercase().takeIf { it.isNotBlank() && it.length <= 5 } ?: "ogg"
+            val dest = File(dir, "fav_${shortStableHash(primaryKey)}_sound.$ext")
+            if (!dest.exists() || dest.length() != src.length()) {
+                src.copyTo(dest, overwrite = true)
+            }
+            dest.absolutePath
+        }.getOrDefault(sourceSoundPath)
     }
 
     private fun persistStickerCopy(primaryKey: String, sourcePath: String): String {
@@ -303,7 +406,10 @@ class StickerFavoritesStore private constructor(context: Context) {
                                 filePath = filePath,
                                 originalPath = obj.optString("originalPath").trim(),
                                 messageId = obj.optString("messageId").trim(),
-                                addedAt = obj.optLong("addedAt", 0L)
+                                addedAt = obj.optLong("addedAt", 0L),
+                                soundPath = obj.optString("soundPath").trim(),
+                                soundMimeType = obj.optString("soundMimeType").trim(),
+                                soundDurationSec = obj.optInt("soundDurationSec", 0)
                             )
                         )
                     }
@@ -326,6 +432,9 @@ class StickerFavoritesStore private constructor(context: Context) {
                         put("originalPath", item.originalPath)
                         put("messageId", item.messageId)
                         put("addedAt", item.addedAt)
+                        if (item.soundPath.isNotBlank()) put("soundPath", item.soundPath)
+                        if (item.soundMimeType.isNotBlank()) put("soundMimeType", item.soundMimeType)
+                        if (item.soundDurationSec > 0) put("soundDurationSec", item.soundDurationSec)
                     }
                 )
             }

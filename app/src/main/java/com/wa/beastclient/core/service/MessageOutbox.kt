@@ -94,7 +94,11 @@ sealed class OutboxSend {
         val thumbnailPath: String = "",
         val forwardingScore: Int = Whatsbridge.NOT_FORWARDED,
         /** A forward's source message, whose copy on WhatsApp's servers can be sent again. */
-        val reuseMediaFromId: String = ""
+        val reuseMediaFromId: String = "",
+        /** Sound clip attached to an outbound sticker (#403); blank for silent stickers / other media. */
+        val soundPath: String = "",
+        val soundMimeType: String = "",
+        val soundDurationSec: Int = 0
     ) : OutboxSend() {
         override val kind = KIND_MEDIA
     }
@@ -139,6 +143,9 @@ sealed class OutboxSend {
                 put("thumbnailPath", s.thumbnailPath)
                 put("forwardingScore", s.forwardingScore)
                 put("reuseMediaFromId", s.reuseMediaFromId)
+                put("soundPath", s.soundPath)
+                put("soundMimeType", s.soundMimeType)
+                put("soundDurationSec", s.soundDurationSec)
             }
         }
     }.toString()
@@ -205,7 +212,10 @@ sealed class OutboxSend {
                     height = o.optInt("height"),
                     thumbnailPath = o.optString("thumbnailPath"),
                     forwardingScore = fwd,
-                    reuseMediaFromId = o.optString("reuseMediaFromId")
+                    reuseMediaFromId = o.optString("reuseMediaFromId"),
+                    soundPath = o.optString("soundPath"),
+                    soundMimeType = o.optString("soundMimeType"),
+                    soundDurationSec = o.optInt("soundDurationSec")
                 )
                 else -> null
             }
@@ -434,6 +444,17 @@ object MessageOutbox {
                     // Used once, by the send right after it.
                     runCatching {
                         Whatsbridge.setOutboundMediaMeta(send.filePath, send.width, send.height, send.thumbnailPath)
+                    }
+                }
+                if (send.soundPath.isNotBlank() && File(send.soundPath).let { it.exists() && it.length() > 0L }) {
+                    // Used once, by the sticker send right after it.
+                    runCatching {
+                        Whatsbridge.setOutboundStickerSound(
+                            send.filePath,
+                            send.soundPath,
+                            send.soundMimeType,
+                            send.soundDurationSec
+                        )
                     }
                 }
                 Whatsbridge.sendMediaMessage(

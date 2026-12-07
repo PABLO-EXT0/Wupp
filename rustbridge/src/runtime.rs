@@ -64,6 +64,7 @@ pub struct BridgeRuntime {
     /// Last @username search (#98), for its cooldown.
     pub last_username_lookup_unix: AtomicI64,
     pub active_mode: RwLock<ConnectionMode>,
+    pub handshake_stage: RwLock<&'static str>,
     pub android_media_ua: RwLock<Option<String>>,
     pub android_app_version: RwLock<Option<String>>,
 
@@ -127,6 +128,7 @@ impl BridgeRuntime {
             last_verify_unix: AtomicI64::new(0),
             last_username_lookup_unix: AtomicI64::new(0),
             active_mode: RwLock::new(ConnectionMode::Web),
+            handshake_stage: RwLock::new("INIT"),
             android_media_ua: RwLock::new(None),
             android_app_version: RwLock::new(None),
             voip: Arc::new(VoipRegistry::new()),
@@ -146,6 +148,28 @@ impl BridgeRuntime {
     pub fn is_android_companion(&self) -> bool {
         *self.active_mode.read().unwrap_or_else(|e| e.into_inner())
             == ConnectionMode::AndroidCompanion
+    }
+
+    pub fn mode_label(&self) -> &'static str {
+        if self.is_android_companion() {
+            "android_companion"
+        } else {
+            "web"
+        }
+    }
+
+    pub fn set_handshake_stage(&self, stage: &'static str) {
+        *self
+            .handshake_stage
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = stage;
+    }
+
+    pub fn handshake_stage(&self) -> &'static str {
+        *self
+            .handshake_stage
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn set_http_bridge_class(&self, cls: GlobalRef) {

@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wa.beastclient.core.service.WaRealtimeService
 import com.wa.beastclient.data.db.ChatEntity
+import com.wa.beastclient.data.db.ContactEntity
+import com.wa.beastclient.domain.contacts.ParticipantDisplayResolver
 import com.wa.beastclient.ui.screens.ContactAvatar
 import com.wa.beastclient.ui.theme.WaColors
 import com.wa.beastclient.ui.theme.WuppTextSize
@@ -55,9 +57,16 @@ import com.wa.beastclient.R
 internal fun filterForwardTargetChats(
     allChats: List<ChatEntity>,
     announceLockedGroups: Set<String>,
-    query: String
+    query: String,
+    contactsByJid: Map<String, ContactEntity> = emptyMap(),
+    lidToPn: Map<String, String> = emptyMap()
 ): List<ChatEntity> {
     val cleanQuery = query.trim().lowercase()
+    val chatsByJid = if (cleanQuery.isBlank() || (contactsByJid.isEmpty() && lidToPn.isEmpty())) {
+        emptyMap()
+    } else {
+        allChats.associateBy { ParticipantDisplayResolver.stripDevice(it.jid) }
+    }
     return allChats
         .asSequence()
         .filter { chat ->
@@ -71,7 +80,16 @@ internal fun filterForwardTargetChats(
             if (cleanQuery.isBlank()) {
                 true
             } else {
+                val resolvedTitle = ParticipantDisplayResolver.resolveDisplayName(
+                    jid = chat.jid,
+                    explicitName = chat.name,
+                    chatsByJid = chatsByJid,
+                    contactsByJid = contactsByJid,
+                    lidToPn = lidToPn,
+                    isGroup = chat.isGroup
+                ).lowercase()
                 chat.name.lowercase().contains(cleanQuery) ||
+                    resolvedTitle.contains(cleanQuery) ||
                     chat.jid.substringBefore("@").lowercase().contains(cleanQuery)
             }
         }
@@ -85,6 +103,8 @@ fun ForwardMessageDialog(
     announceLockedGroups: Set<String>,
     currentChatJid: String,
     colors: WaColors,
+    contactsByJid: Map<String, ContactEntity> = emptyMap(),
+    lidToPn: Map<String, String> = emptyMap(),
     /** 1 for a message forwarded many times, like WhatsApp. */
     maxRecipients: Int = WaRealtimeService.MAX_FORWARD_RECIPIENTS,
     onDismiss: () -> Unit,
@@ -92,8 +112,11 @@ fun ForwardMessageDialog(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val selectedJids = remember { mutableStateListOf<String>() }
-    val filteredChats = remember(allChats, announceLockedGroups, searchQuery) {
-        filterForwardTargetChats(allChats, announceLockedGroups, searchQuery)
+    val chatsByJid = remember(allChats) {
+        allChats.associateBy { ParticipantDisplayResolver.stripDevice(it.jid) }
+    }
+    val filteredChats = remember(allChats, announceLockedGroups, searchQuery, contactsByJid, lidToPn) {
+        filterForwardTargetChats(allChats, announceLockedGroups, searchQuery, contactsByJid, lidToPn)
     }
 
     AlertDialog(
@@ -168,7 +191,14 @@ fun ForwardMessageDialog(
                     ) {
                         items(filteredChats, key = { it.jid }) { chat ->
                             val isSelected = selectedJids.contains(chat.jid)
-                            val displayTitle = chat.name.ifBlank { chat.jid.substringBefore("@") }
+                            val displayTitle = ParticipantDisplayResolver.resolveDisplayName(
+                                jid = chat.jid,
+                                explicitName = chat.name,
+                                chatsByJid = chatsByJid,
+                                contactsByJid = contactsByJid,
+                                lidToPn = lidToPn,
+                                isGroup = chat.isGroup
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

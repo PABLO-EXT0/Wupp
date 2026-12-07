@@ -556,6 +556,10 @@ fun HomeScreen(
     val groupsChats by viewModel.filteredGroups.collectAsStateWithLifecycle()
     val allChats by viewModel.allChats.collectAsStateWithLifecycle()
     val allContacts by viewModel.allContacts.collectAsStateWithLifecycle()
+    val lidToPnMap by viewModel.lidToPnMap.collectAsStateWithLifecycle()
+    val contactsByJid = remember(allContacts) {
+        allContacts.associateBy { com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.stripDevice(it.jid) }
+    }
     val unsavedGroupSenders by viewModel.groupsWithUnsavedLastSender.collectAsStateWithLifecycle()
     val participantMeta by viewModel.participantMeta.collectAsStateWithLifecycle()
     val channels by viewModel.channels.collectAsStateWithLifecycle()
@@ -1008,7 +1012,9 @@ fun HomeScreen(
     CompositionLocalProvider(
         LocalHomeWallpaperOn provides homeWallpaperOn,
         LocalUnsavedGroupSenders provides unsavedGroupSenders,
-        LocalSelfChatIdentity provides selfChatIdentity
+        LocalSelfChatIdentity provides selfChatIdentity,
+        LocalContactsByJid provides contactsByJid,
+        LocalLidToPn provides lidToPnMap
     ) {
     Scaffold(
         containerColor = effectiveAppSurface,
@@ -2066,6 +2072,9 @@ fun HomeScreen(
                                 bottomPadding = contentBottomPad,
                                 verticalStatusLayout = stealth.statusVerticalLayout,
                                 hideChannels = stealth.hideChannels || showChannelsTab,
+                                hideMutedStatuses = stealth.hideMutedStatuses,
+                                mutedStatusJids = stealth.mutedStatusJids,
+                                lidToPn = lidToPnMap,
                                 showSeconds = showSeconds,
                                 selectedChatJids = chatSelectionState.multiSelectedJids,
                                 singleSelectedChatJid = liveSingleSelectedChat?.jid,
@@ -2074,6 +2083,21 @@ fun HomeScreen(
                                 onDismissSelection = { chatSelectionState = ChatSelectionState() },
                                 onSearchChange = { viewModel.updateHomeSearch(it) },
                                 onOpenStatus = { activeStatusViewer = it },
+                                onToggleMuteStatusSender = { rawSenderJid, currentlyMuted ->
+                                    val (byJid, byUser) = buildStatusChatLookup(allChats)
+                                    val canonKey = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveCanonicalJid(
+                                        rawSenderJid,
+                                        lidToPn = lidToPnMap
+                                    ).ifBlank { normalizeStatusSenderJid(rawSenderJid) }
+                                    StealthMatrixManager.setStatusSenderMuted(canonKey, !currentlyMuted)
+                                    StealthMatrixManager.setStatusSenderMuted(normalizeStatusSenderJid(rawSenderJid), !currentlyMuted)
+                                    if (currentlyMuted) {
+                                        val matchedChat = resolveStatusSenderChat(rawSenderJid, byJid, byUser, lidToPnMap)
+                                        if (matchedChat?.isMuted == true) {
+                                            viewModel.muteChats(listOf(matchedChat.jid), false)
+                                        }
+                                    }
+                                },
                                 onAddStatus = { mode -> statusComposerInitialMode = mode },
                                 onOpenChannel = handleChatClick,
                                 cardVideosAllowed = pagerState.currentPage == pageIndex &&
@@ -2612,6 +2636,36 @@ fun HomeScreen(
     }
 
     if (showMediaVaultSheet) {
+        val avatarFetchProgress by com.wa.beastclient.core.service.WaRealtimeService.avatarVaultFetchProgress.collectAsStateWithLifecycle()
+        val vaultContacts = remember(allChats, allContacts, contactsByJid, lidToPnMap) {
+            val byCanon = LinkedHashMap<String, String>()
+            val chatsByCleanJid = allChats.associateBy { com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.stripDevice(it.jid) }
+            allChats.filter { !it.isGroup && !it.jid.endsWith("@newsletter") && !it.jid.endsWith("@broadcast") }
+                .forEach { ch ->
+                    val canon = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveCanonicalJid(ch.jid, lidToPn = lidToPnMap)
+                    val title = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+                        jid = canon,
+                        explicitName = ch.name,
+                        chatsByJid = chatsByCleanJid,
+                        contactsByJid = contactsByJid,
+                        lidToPn = lidToPnMap
+                    )
+                    if (canon.isNotBlank()) byCanon.putIfAbsent(canon, title)
+                }
+            allContacts.forEach { ct ->
+                val canon = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveCanonicalJid(ct.jid, lidToPn = lidToPnMap)
+                if (canon.isNotBlank() && !canon.endsWith("@g.us") && !canon.endsWith("@newsletter") && !canon.endsWith("@broadcast")) {
+                    val title = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+                        jid = canon,
+                        chatsByJid = chatsByCleanJid,
+                        contactsByJid = contactsByJid,
+                        lidToPn = lidToPnMap
+                    )
+                    byCanon.putIfAbsent(canon, title)
+                }
+            }
+            byCanon.entries.map { it.key to it.value }.sortedBy { it.second.lowercase() }
+        }
         MediaVaultSheet(
             viewOnceMessages = voVault,
             statuses = statuses,
@@ -2621,7 +2675,21 @@ fun HomeScreen(
             onExportFileToGallery = { file, name, mime ->
                 viewModel.exportMediaToGallery(file.absolutePath, name, mime)
             },
-            onDismiss = { showMediaVaultSheet = false }
+            onDismiss = { showMediaVaultSheet = false },
+            availableContacts = vaultContacts,
+            avatarAutoFetchEnabled = stealth.avatarVaultAutoFetchEnabled,
+            avatarSelectedOnly = stealth.avatarVaultSelectedOnly,
+            avatarSelectedJids = stealth.avatarVaultSelectedJids,
+            avatarFetchProgress = avatarFetchProgress,
+            onToggleAvatarAutoFetch = { StealthMatrixManager.setAvatarVaultAutoFetchEnabled(it) },
+            onSetAvatarSelectedOnly = { StealthMatrixManager.setAvatarVaultSelectedOnly(it) },
+            onUpdateAvatarSelectedJids = { StealthMatrixManager.setAvatarVaultSelectedJids(it) },
+            onFetchAvatarsNow = {
+                com.wa.beastclient.core.service.WaRealtimeService.triggerAppOpenAvatarVaultFetch(
+                    context = context,
+                    force = true
+                )
+            }
         )
     }
 
@@ -2673,7 +2741,7 @@ fun HomeScreen(
     if (showStickerStudioDialog) {
         StickerStudioDialog(
             canSendNow = false,
-            onSaveToPack = { bmp, label -> viewModel.saveCustomSticker(bmp, label) },
+            onSaveToPack = { bmp, label, soundUri -> viewModel.saveCustomSticker(bmp, label, soundUri) },
             onDismiss = { showStickerStudioDialog = false }
         )
     }
@@ -2729,6 +2797,8 @@ fun HomeScreen(
             onSetTextDirection = { mode -> viewModel.setPerChatTextDirection(liveTarget.jid, mode) },
             onSetHideChatNamesAndDps = { enabled -> viewModel.setChatHideNamesAndDps(liveTarget.jid, enabled) },
             onSetKeepHistory = { keep -> viewModel.setChatKeepsHistory(liveTarget.jid, keep) },
+            contactsByJid = contactsByJid,
+            lidToPn = lidToPnMap,
             onDismiss = { quickControlsChatTarget = null }
         )
     }
@@ -2784,7 +2854,18 @@ fun HomeScreen(
             buildContactStatusSummaries(initialContacts, com.wa.beastclient.core.service.LocallySeenStatuses.ids.value).map { it.senderKey }
         }
         val preferPhonebookStatusNames = stealth.preferPhonebookContactNames
-        val statusGroups = remember(statuses, allChats, allContacts, preferPhonebookStatusNames, bridgeStatus.ownJid, myStatusLabel, st.id, lockedSenderOrder) {
+        val statusGroups = remember(
+            statuses,
+            allChats,
+            allContacts,
+            preferPhonebookStatusNames,
+            stealth.hideMutedStatuses,
+            lidToPnMap,
+            bridgeStatus.ownJid,
+            myStatusLabel,
+            st.id,
+            lockedSenderOrder
+        ) {
             val (chatsByJid, chatsByUser) = buildStatusChatLookup(allChats)
             val (contactsByJid, contactsByUser) = buildStatusContactLookup(allContacts)
             val (ownStatuses, contactStatuses) = partitionOwnAndContactStatuses(statuses, bridgeStatus.ownJid, filterExpired = true, keepWindowMs = StealthMatrixManager.statusKeepWindowMs(stealth.statusKeepHours))
@@ -2792,7 +2873,7 @@ fun HomeScreen(
 
             fun toStatusGroup(senderJid: String, items: List<StatusEntity>, isOwn: Boolean): StatusGroup {
                 val sortedItems = items.sortedBy { it.timestamp }
-                val senderChat = resolveStatusSenderChat(senderJid, chatsByJid, chatsByUser)
+                val senderChat = resolveStatusSenderChat(senderJid, chatsByJid, chatsByUser, lidToPnMap)
                 val firstItem = sortedItems.firstOrNull()
                 return StatusGroup(
                     senderJid = senderJid,
@@ -2821,7 +2902,16 @@ fun HomeScreen(
                 val ownItems = ownStatuses.ifEmpty { listOf(st) }
                 listOf(toStatusGroup(normalizeStatusSenderJid(st.senderJid), ownItems, isOwn = true))
             } else {
-                val bySender = contactStatuses.groupBy { normalizeStatusSenderJid(it.senderJid) }
+                val targetSenderNorm = normalizeStatusSenderJid(st.senderJid)
+                val visibleContactStatuses = if (stealth.hideMutedStatuses) {
+                    contactStatuses.filter { item ->
+                        normalizeStatusSenderJid(item.senderJid) == targetSenderNorm ||
+                            !isStatusSenderMuted(item.senderJid, chatsByJid, chatsByUser, lidToPnMap, stealth.mutedStatusJids)
+                    }
+                } else {
+                    contactStatuses
+                }
+                val bySender = visibleContactStatuses.groupBy { normalizeStatusSenderJid(it.senderJid) }
                 val rankBySender = lockedSenderOrder.withIndex().associate { it.value to it.index }
                 val groupsList = bySender.entries
                     .sortedBy { (senderJid, _) -> rankBySender[senderJid] ?: Int.MAX_VALUE }
@@ -2829,8 +2919,7 @@ fun HomeScreen(
                         toStatusGroup(senderJid, items, isOwn = false)
                     }
                 groupsList.ifEmpty {
-                    val normSender = normalizeStatusSenderJid(st.senderJid)
-                    listOf(toStatusGroup(normSender, listOf(st), isOwn = false))
+                    listOf(toStatusGroup(targetSenderNorm, listOf(st), isOwn = false))
                 }
             }
         }
@@ -2905,6 +2994,25 @@ fun HomeScreen(
                     ),
                     avatarPath = chat?.avatarPath
                 )
+            },
+            isSenderMuted = { rawSenderJid ->
+                val (byJid, byUser) = viewerChatLookup
+                isStatusSenderMuted(rawSenderJid, byJid, byUser, lidToPnMap, stealth.mutedStatusJids)
+            },
+            onToggleMuteSender = { rawSenderJid, currentlyMuted ->
+                val (byJid, byUser) = viewerChatLookup
+                val canonKey = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveCanonicalJid(
+                    rawSenderJid,
+                    lidToPn = lidToPnMap
+                ).ifBlank { normalizeStatusSenderJid(rawSenderJid) }
+                StealthMatrixManager.setStatusSenderMuted(canonKey, !currentlyMuted)
+                StealthMatrixManager.setStatusSenderMuted(normalizeStatusSenderJid(rawSenderJid), !currentlyMuted)
+                if (currentlyMuted) {
+                    val matchedChat = resolveStatusSenderChat(rawSenderJid, byJid, byUser, lidToPnMap)
+                    if (matchedChat?.isMuted == true) {
+                        viewModel.muteChats(listOf(matchedChat.jid), false)
+                    }
+                }
             }
         )
     }
@@ -3019,6 +3127,8 @@ fun HomeScreen(
                 showSeconds = showSeconds,
                 backdropState = backdropState,
                 classicMode = stealth.classicFlatLook,
+                contactsByJid = contactsByJid,
+                lidToPn = lidToPnMap,
                 onDismiss = { peekChatTarget = null },
                 onOpenChat = {
                     val jid = activePeek.jid
@@ -4865,12 +4975,14 @@ internal fun ChatListRow(
                 // Material icon, not WhatsApp's artwork).
                 val isMetaAiChat = !chat.isGroup &&
                     com.wa.beastclient.core.service.MetaAiJids.isMetaAi(chat.jid, chat.name)
+                val contactsByJid = LocalContactsByJid.current
+                val lidToPn = LocalLidToPn.current
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isSelfChat) selfChatTitle(chat, selfChat) else chatListTitle(chat),
+                        text = if (isSelfChat) selfChatTitle(chat, selfChat) else chatListTitle(chat, contactsByJid, lidToPn),
                         color = colors.textPrimary,
                         fontWeight = when {
                             airyRows -> if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal
@@ -5264,6 +5376,9 @@ private fun UpdatesStatusTab(
     bottomPadding: Dp = 96.dp,
     verticalStatusLayout: Boolean = false,
     hideChannels: Boolean = false,
+    hideMutedStatuses: Boolean = true,
+    mutedStatusJids: Set<String> = emptySet(),
+    lidToPn: Map<String, String> = emptyMap(),
     showSeconds: Boolean = false,
     selectedChatJids: Set<String> = emptySet(),
     singleSelectedChatJid: String? = null,
@@ -5272,6 +5387,7 @@ private fun UpdatesStatusTab(
     onDismissSelection: () -> Unit = {},
     onSearchChange: (String) -> Unit = {},
     onOpenStatus: (StatusEntity) -> Unit,
+    onToggleMuteStatusSender: (String, Boolean) -> Unit = { _, _ -> },
     onAddStatus: (StatusComposerMode) -> Unit,
     onOpenChannel: (ChatEntity) -> Unit,
     /** True while this tab is the one on screen with nothing covering it. */
@@ -5292,21 +5408,50 @@ private fun UpdatesStatusTab(
         )
     }
     val latestOwnStatus = remember(ownStatuses) { ownStatuses.maxByOrNull { it.timestamp } }
-    val ownAvatarPath = remember(ownJid, chatsByJid, chatsByUser) {
-        if (ownJid.isBlank()) null else resolveStatusSenderChat(ownJid, chatsByJid, chatsByUser)?.avatarPath
+    val ownAvatarPath = remember(ownJid, chatsByJid, chatsByUser, lidToPn) {
+        if (ownJid.isBlank()) null else resolveStatusSenderChat(ownJid, chatsByJid, chatsByUser, lidToPn)?.avatarPath
     }
-    val groupedStatuses = remember(contactStatuses, allChats, allContacts, hiddenLockedJids, preferPhonebookNames, searchQuery, locallySeenStatuses) {
-        val visibleStatuses = if (hiddenLockedJids.isEmpty()) contactStatuses else contactStatuses.filter { st ->
+    val nonLockedContactStatuses = remember(contactStatuses, hiddenLockedJids) {
+        if (hiddenLockedJids.isEmpty()) contactStatuses else contactStatuses.filter { st ->
             val norm = normalizeStatusSenderJid(st.senderJid)
             val bare = norm.substringBefore("@").trim()
             st.senderJid !in hiddenLockedJids && norm !in hiddenLockedJids && bare !in hiddenLockedJids
+        }
+    }
+    var pendingMuteTarget by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
+
+    val mutedStatusSenderCount = remember(nonLockedContactStatuses, chatsByJid, chatsByUser, lidToPn, mutedStatusJids) {
+        nonLockedContactStatuses
+            .asSequence()
+            .filter { st -> isStatusSenderMuted(st.senderJid, chatsByJid, chatsByUser, lidToPn, mutedStatusJids) }
+            .map { st -> normalizeStatusSenderJid(st.senderJid) }
+            .distinct()
+            .count()
+    }
+    val groupedStatuses = remember(
+        nonLockedContactStatuses,
+        allChats,
+        allContacts,
+        hideMutedStatuses,
+        mutedStatusJids,
+        lidToPn,
+        preferPhonebookNames,
+        searchQuery,
+        locallySeenStatuses
+    ) {
+        val visibleStatuses = if (!hideMutedStatuses) {
+            nonLockedContactStatuses
+        } else {
+            nonLockedContactStatuses.filterNot { st ->
+                isStatusSenderMuted(st.senderJid, chatsByJid, chatsByUser, lidToPn, mutedStatusJids)
+            }
         }
         val q = searchQuery.trim().lowercase()
         val summaries = buildContactStatusSummaries(visibleStatuses, locallySeenStatuses)
         if (q.isEmpty()) summaries
         else summaries.filter { summary ->
             val st = summary.representativeStatus
-            val senderChat = resolveStatusSenderChat(st.senderJid, chatsByJid, chatsByUser)
+            val senderChat = resolveStatusSenderChat(st.senderJid, chatsByJid, chatsByUser, lidToPn)
             val norm = normalizeStatusSenderJid(st.senderJid)
             val senderContact = contactsByJid[st.senderJid] ?: contactsByJid[norm] ?: contactsByUser[norm.substringBefore("@").trim()]
             val name = resolveStatusDisplayName(st.senderJid, st.senderName, senderChat, senderContact, preferPhonebookNames)
@@ -5317,6 +5462,61 @@ private fun UpdatesStatusTab(
         filterChannelsByQuery(channels, searchQuery)
     }
     val iosCircleBg = if (colors.isDark) Color(0xFF1F2024) else Color(0xFFEBEBF0)
+
+    pendingMuteTarget?.let { (targetSenderJid, targetName, currentlyMuted) ->
+        AlertDialog(
+            onDismissRequest = { pendingMuteTarget = null },
+            containerColor = colors.elevatedBar,
+            title = {
+                Text(
+                    text = if (currentlyMuted) {
+                        "Unmute $targetName's statuses?"
+                    } else {
+                        "Mute $targetName's statuses?"
+                    },
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = if (currentlyMuted) {
+                        "New status updates from $targetName will appear in your Updates tab again."
+                    } else {
+                        "New status updates from $targetName will be hidden unless you tap Show Muted."
+                    },
+                    color = colors.textSecondary,
+                    fontSize = WuppTextSize.Body
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onToggleMuteStatusSender(targetSenderJid, currentlyMuted)
+                        pendingMuteTarget = null
+                    }
+                ) {
+                    Text(
+                        text = if (currentlyMuted) {
+                            appString(R.string.chat_action_unmute)
+                        } else {
+                            appString(R.string.chat_action_mute)
+                        },
+                        color = colors.accentGreen,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingMuteTarget = null }) {
+                    Text(
+                        text = stringResource(R.string.common_cancel),
+                        color = colors.textSecondary
+                    )
+                }
+            }
+        )
+    }
 
     LazyColumn(
         state = listState,
@@ -5355,7 +5555,43 @@ private fun UpdatesStatusTab(
                     color = colors.textPrimary,
                     modifier = Modifier.weight(1f)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val toggleBg = if (hideMutedStatuses) iosCircleBg else colors.accentGreen.copy(alpha = 0.16f)
+                    val toggleTint = if (hideMutedStatuses) colors.textSecondary else colors.accentGreen
+                    val toggleLabel = if (hideMutedStatuses) {
+                        stringResource(R.string.status_show_muted)
+                    } else {
+                        stringResource(R.string.status_hide_muted)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(toggleBg)
+                            .clickable {
+                                StealthMatrixManager.setHideMutedStatuses(!hideMutedStatuses)
+                            }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hideMutedStatuses) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = toggleLabel,
+                            tint = toggleTint,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (mutedStatusSenderCount > 0) "$toggleLabel ($mutedStatusSenderCount)" else toggleLabel,
+                            color = toggleTint,
+                            fontSize = WuppTextSize.Caption,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(34.dp)
@@ -5506,10 +5742,11 @@ private fun UpdatesStatusTab(
             } else {
                 items(groupedStatuses, key = { "status_vert_${it.senderKey}" }) { summary ->
                     val st = summary.representativeStatus
-                    val senderChat = resolveStatusSenderChat(st.senderJid, chatsByJid, chatsByUser)
+                    val senderChat = resolveStatusSenderChat(st.senderJid, chatsByJid, chatsByUser, lidToPn)
                     val norm = normalizeStatusSenderJid(st.senderJid)
                     val senderContact = contactsByJid[st.senderJid] ?: contactsByJid[norm] ?: contactsByUser[norm.substringBefore("@").trim()]
                     val displayName = resolveStatusDisplayName(st.senderJid, st.senderName, senderChat, senderContact, preferPhonebookNames)
+                    val senderMuted = isStatusSenderMuted(st.senderJid, chatsByJid, chatsByUser, lidToPn, mutedStatusJids)
                     val ringColor = when {
                         summary.hasRevoked -> colors.antiDeleteRed
                         summary.hasUnviewed -> colors.brightGreen
@@ -5518,7 +5755,10 @@ private fun UpdatesStatusTab(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenStatus(st) }
+                            .combinedClickable(
+                                onClick = { onOpenStatus(st) },
+                                onLongClick = { pendingMuteTarget = Triple(st.senderJid, displayName, senderMuted) }
+                            )
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -5538,14 +5778,28 @@ private fun UpdatesStatusTab(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = displayName,
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = WuppTextSize.Title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = displayName,
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = WuppTextSize.Title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (senderMuted) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsOff,
+                                        contentDescription = appString(R.string.chat_action_mute),
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = buildString {
                                     append(formatMessageClock(st.timestamp, includeSeconds = showSeconds, use24Hour = LocalWuppUse24Hour.current))
@@ -5633,9 +5887,11 @@ private fun UpdatesStatusTab(
                     }
                     items(groupedStatuses, key = { "status_card_${it.senderKey}" }) { summary ->
                         val st = summary.representativeStatus
-                        val senderChat = resolveStatusSenderChat(st.senderJid, chatsByJid, chatsByUser)
+                        val senderChat = resolveStatusSenderChat(st.senderJid, chatsByJid, chatsByUser, lidToPn)
                         val norm = normalizeStatusSenderJid(st.senderJid)
                         val senderContact = contactsByJid[st.senderJid] ?: contactsByJid[norm] ?: contactsByUser[norm.substringBefore("@").trim()]
+                        val senderMuted = isStatusSenderMuted(st.senderJid, chatsByJid, chatsByUser, lidToPn, mutedStatusJids)
+                        val senderTitle = resolveStatusDisplayName(st.senderJid, st.senderName, senderChat, senderContact, preferPhonebookNames)
                         StatusStoryCard(
                             status = st,
                             senderChat = senderChat,
@@ -5643,7 +5899,9 @@ private fun UpdatesStatusTab(
                             preferPhonebookNames = preferPhonebookNames,
                             hasUnviewed = summary.hasUnviewed,
                             hasRevoked = summary.hasRevoked,
+                            isMuted = senderMuted,
                             onClick = { onOpenStatus(st) },
+                            onLongClick = { pendingMuteTarget = Triple(st.senderJid, senderTitle, senderMuted) },
                             playVideo = videosOn && "status_card_${summary.senderKey}" in playingCardKeys,
                             videoRunning = cardVideosRunning
                         )
@@ -5904,15 +6162,52 @@ private fun buildStatusChatLookup(
 private fun resolveStatusSenderChat(
     senderJid: String,
     chatsByJid: Map<String, ChatEntity>,
-    chatsByUser: Map<String, ChatEntity>
+    chatsByUser: Map<String, ChatEntity>,
+    lidToPn: Map<String, String> = com.wa.beastclient.core.service.WaRealtimeService.persistedLidToPn
+): ChatEntity? = resolveStatusSenderChatWithLidMap(
+    senderJid = senderJid,
+    chatsByJid = chatsByJid,
+    chatsByUser = chatsByUser,
+    lidToPn = lidToPn
+)
+
+internal fun resolveStatusSenderChatWithLidMap(
+    senderJid: String,
+    chatsByJid: Map<String, ChatEntity>,
+    chatsByUser: Map<String, ChatEntity>,
+    lidToPn: Map<String, String> = emptyMap()
 ): ChatEntity? {
     val norm = normalizeStatusSenderJid(senderJid)
-    val mappedPn = com.wa.beastclient.core.service.WaRealtimeService.persistedLidToPn[norm]
+    val mappedPn = lidToPn[norm] ?: lidToPn[senderJid]
     return chatsByJid[senderJid]
         ?: chatsByJid[norm]
         ?: mappedPn?.let { chatsByJid[it] }
         ?: chatsByUser[norm.substringBefore("@").trim()]
         ?: mappedPn?.let { chatsByUser[it.substringBefore("@").trim()] }
+}
+
+internal fun isStatusSenderMuted(
+    senderJid: String,
+    chatsByJid: Map<String, ChatEntity>,
+    chatsByUser: Map<String, ChatEntity>,
+    lidToPn: Map<String, String> = emptyMap(),
+    mutedStatusJids: Set<String> = emptySet()
+): Boolean {
+    if (mutedStatusJids.isNotEmpty()) {
+        val norm = normalizeStatusSenderJid(senderJid).lowercase()
+        val bare = norm.substringBefore("@").trim()
+        val mappedPn = (lidToPn[normalizeStatusSenderJid(senderJid)] ?: lidToPn[senderJid])
+            ?.let(::normalizeStatusSenderJid)?.lowercase()
+        if (norm in mutedStatusJids || bare in mutedStatusJids || (mappedPn != null && mappedPn in mutedStatusJids)) {
+            return true
+        }
+    }
+    return resolveStatusSenderChatWithLidMap(
+        senderJid = senderJid,
+        chatsByJid = chatsByJid,
+        chatsByUser = chatsByUser,
+        lidToPn = lidToPn
+    )?.isMuted == true
 }
 
 /**
@@ -6102,7 +6397,9 @@ private fun StatusStoryCard(
     preferPhonebookNames: Boolean = false,
     hasUnviewed: Boolean,
     hasRevoked: Boolean,
+    isMuted: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     playVideo: Boolean = false,
     videoRunning: Boolean = true
 ) {
@@ -6136,7 +6433,7 @@ private fun StatusStoryCard(
             .height(162.dp)
             .clip(RoundedCornerShape(WuppRadius.XLarge))
             .background(Color(0xFF1A3438))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         if (cardImage != null) {
             coil3.compose.AsyncImage(
@@ -6206,6 +6503,16 @@ private fun StatusStoryCard(
 
         if (isVideo && !showVideo) {
             StatusVideoBadge(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+        } else if (isMuted) {
+            Icon(
+                imageVector = Icons.Rounded.NotificationsOff,
+                contentDescription = appString(R.string.chat_action_mute),
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(16.dp)
+            )
         }
 
         Column(
@@ -10012,6 +10319,8 @@ internal data class SelfChatIdentity(val ownJid: String = "", val ownLid: String
 }
 
 internal val LocalSelfChatIdentity = androidx.compose.runtime.compositionLocalOf { SelfChatIdentity() }
+internal val LocalContactsByJid = androidx.compose.runtime.compositionLocalOf<Map<String, ContactEntity>> { emptyMap() }
+internal val LocalLidToPn = androidx.compose.runtime.compositionLocalOf<Map<String, String>> { emptyMap() }
 
 /** "Hanzala (You)". Uses your WhatsApp name when Wupp knows it, else the chat's own title. */
 internal fun selfChatTitle(chat: ChatEntity, self: SelfChatIdentity): String {
@@ -10028,14 +10337,23 @@ internal fun selfChatTitle(chat: ChatEntity, self: SelfChatIdentity): String {
 internal fun selfChatTickStatus(status: String): String =
     if (com.wa.beastclient.data.db.WaDao.deliveryRank(status) >= 1) "READ" else status
 
-internal fun chatListTitle(chat: ChatEntity): String {
-    val raw = chat.name.ifBlank { chat.jid.substringBefore("@") }
-    if (chat.isGroup || chat.jid.endsWith("@lid")) return raw
-    val looksLikeNumber = raw.isNotEmpty() && raw.all { it.isDigit() || it == '+' || it == ' ' || it == '-' }
-    if (!looksLikeNumber) return raw
-    return com.wa.beastclient.domain.contacts.DeviceContactFallbackResolver
-        .formatIntlPhoneCompact(raw)
-        .ifBlank { raw }
+internal fun chatListTitle(
+    chat: ChatEntity,
+    contactsByJid: Map<String, ContactEntity> = emptyMap(),
+    lidToPn: Map<String, String> = emptyMap()
+): String {
+    if (chat.isGroup) {
+        return chat.name.ifBlank { "Group" }
+    }
+    val cleanJid = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.stripDevice(chat.jid)
+    return com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+        jid = chat.jid,
+        explicitName = chat.name,
+        chatsByJid = mapOf(cleanJid to chat),
+        contactsByJid = contactsByJid,
+        lidToPn = lidToPn,
+        isGroup = false
+    )
 }
 
 /** Saved contacts first, then people with a chat, then named before bare numbers, then by name. */

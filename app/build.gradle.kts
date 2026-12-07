@@ -59,7 +59,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.wupp.app"
+        applicationId = "com.wupp.app.fork"
         minSdk = 26
         // Play Protect warns about apps whose target is more than two Android versions behind
         // the phone ("built for an older version of Android"). Keep this within two of the latest.

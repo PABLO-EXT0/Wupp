@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -57,8 +59,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.wa.beastclient.ui.icons.Icon
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -169,7 +174,16 @@ fun MediaVaultSheet(
     appLockConfig: AppLockConfig,
     onToggleVaultLock: (Boolean) -> Unit,
     onExportFileToGallery: (File, String, String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    availableContacts: List<Pair<String, String>> = emptyList(),
+    avatarAutoFetchEnabled: Boolean = true,
+    avatarSelectedOnly: Boolean = false,
+    avatarSelectedJids: Set<String> = emptySet(),
+    avatarFetchProgress: String? = null,
+    onToggleAvatarAutoFetch: (Boolean) -> Unit = {},
+    onSetAvatarSelectedOnly: (Boolean) -> Unit = {},
+    onUpdateAvatarSelectedJids: (Set<String>) -> Unit = {},
+    onFetchAvatarsNow: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val colors = LocalWaColors.current
@@ -185,7 +199,22 @@ fun MediaVaultSheet(
     var folderRefreshTick by remember { mutableIntStateOf(0) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
+    var showAvatarContactPicker by remember { mutableStateOf(false) }
+    var avatarPickerSearch by remember { mutableStateOf("") }
     var previewMediaItem by remember { mutableStateOf<VaultFileItem?>(null) }
+
+    LaunchedEffect(avatarFetchProgress) {
+        folderRefreshTick++
+    }
+
+    LaunchedEffect(activeFolder) {
+        if (activeFolder == VaultFolderTarget.Avatars) {
+            val pruned = withContext(Dispatchers.IO) {
+                EagerMediaVault.pruneLowResAvatarsInVault(context)
+            }
+            if (pruned > 0) folderRefreshTick++
+        }
+    }
 
     // Inline audio playback state for Call Recordings folder
     var activeAudioPath by remember { mutableStateOf<String?>(null) }
@@ -481,10 +510,10 @@ fun MediaVaultSheet(
                     }
 
                     val folderCards = buildList {
-                        add(Triple(appString(R.string.ui_full_screen_media_viewer_view_once), appString(R.string.media_vault_items, viewOnceItems.size), Icons.Rounded.VisibilityOff to VaultFolderTarget.ViewOnce))
                         add(Triple(appString(R.string.media_vault_statuses), appString(R.string.media_vault_items, statusMediaItems.size), Icons.Rounded.AutoStories to VaultFolderTarget.Statuses))
-                        add(Triple(appString(R.string.media_vault_call_recordings), appString(R.string.media_vault_calls, callRecordFiles.size), Icons.Rounded.Call to VaultFolderTarget.CallRecordings))
                         add(Triple(appString(R.string.media_vault_saved_avatars), appString(R.string.media_vault_photos, avatarFiles.size), Icons.Rounded.Face to VaultFolderTarget.Avatars))
+                        add(Triple(appString(R.string.ui_full_screen_media_viewer_view_once), appString(R.string.media_vault_items, viewOnceItems.size), Icons.Rounded.VisibilityOff to VaultFolderTarget.ViewOnce))
+                        add(Triple(appString(R.string.media_vault_call_recordings), appString(R.string.media_vault_calls, callRecordFiles.size), Icons.Rounded.Call to VaultFolderTarget.CallRecordings))
                         customFolders.forEach { dir ->
                             val count = dir.listFiles()?.count { it.isFile } ?: 0
                             add(Triple(dir.name, appString(R.string.media_vault_files, count), Icons.Rounded.Folder to VaultFolderTarget.Custom(dir.name)))
@@ -626,6 +655,90 @@ fun MediaVaultSheet(
                 } else {
                     // Media Grid for ViewOnce, Statuses, Avatars, or Custom Folder
                     val customFolder = activeFolder as? VaultFolderTarget.Custom
+                    if (activeFolder == VaultFolderTarget.Avatars) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(WuppRadius.Large))
+                                .background(colors.appSurface)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Fetch pictures on app open",
+                                        color = colors.textPrimary,
+                                        fontSize = WuppTextSize.Body,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Archives old & new profile photos in Vault",
+                                        color = colors.textSecondary,
+                                        fontSize = WuppTextSize.Label
+                                    )
+                                }
+                                Switch(
+                                    checked = avatarAutoFetchEnabled,
+                                    onCheckedChange = onToggleAvatarAutoFetch,
+                                    colors = SwitchDefaults.colors(
+                                        checkedTrackColor = colors.accentGreen,
+                                        checkedThumbColor = Color.White
+                                    )
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = !avatarSelectedOnly,
+                                    onClick = { onSetAvatarSelectedOnly(false) },
+                                    label = { Text("All contacts", fontSize = WuppTextSize.Label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = colors.pillActiveBg,
+                                        selectedLabelColor = colors.accentGreen
+                                    )
+                                )
+                                FilterChip(
+                                    selected = avatarSelectedOnly,
+                                    onClick = {
+                                        onSetAvatarSelectedOnly(true)
+                                        showAvatarContactPicker = true
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "Selected (${avatarSelectedJids.size})",
+                                            fontSize = WuppTextSize.Label
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = colors.pillActiveBg,
+                                        selectedLabelColor = colors.accentGreen
+                                    )
+                                )
+                                Spacer(Modifier.weight(1f))
+                                OutlinedButton(
+                                    onClick = onFetchAvatarsNow,
+                                    enabled = avatarFetchProgress == null
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = avatarFetchProgress ?: "Fetch now",
+                                        fontSize = WuppTextSize.Label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (customFolder != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -660,7 +773,7 @@ fun MediaVaultSheet(
                         VaultFolderTarget.Statuses -> statusMediaItems
                         VaultFolderTarget.Avatars -> avatarFiles.map { f ->
                             VaultFileItem(
-                                title = f.nameWithoutExtension,
+                                title = EagerMediaVault.parseAvatarVaultDisplayTitle(f),
                                 subtitle = formatVaultDate(f.lastModified()),
                                 file = f,
                                 mimeType = guessVaultMimeType(f),
@@ -741,6 +854,102 @@ fun MediaVaultSheet(
                 }
             }
         }
+    }
+
+    if (showAvatarContactPicker) {
+        val query = avatarPickerSearch.trim().lowercase()
+        val filteredContacts = remember(availableContacts, query) {
+            if (query.isBlank()) availableContacts
+            else availableContacts.filter { (jid, name) ->
+                name.lowercase().contains(query) || jid.substringBefore("@").contains(query)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showAvatarContactPicker = false },
+            containerColor = colors.elevatedBar,
+            title = {
+                Text(
+                    text = "Select contacts (${avatarSelectedJids.size})",
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = avatarPickerSearch,
+                        onValueChange = { avatarPickerSearch = it },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null, tint = colors.textSecondary) },
+                        placeholder = { Text("Search contacts") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    ) {
+                        items(filteredContacts, key = { it.first }) { (jid, name) ->
+                            val checked = jid in avatarSelectedJids
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val next = avatarSelectedJids.toMutableSet()
+                                        if (checked) next.remove(jid) else next.add(jid)
+                                        onUpdateAvatarSelectedJids(next)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        val next = avatarSelectedJids.toMutableSet()
+                                        if (isChecked) next.add(jid) else next.remove(jid)
+                                        onUpdateAvatarSelectedJids(next)
+                                    }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = name,
+                                        color = colors.textPrimary,
+                                        fontSize = WuppTextSize.Body,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = jid.substringBefore("@"),
+                                        color = colors.textSecondary,
+                                        fontSize = WuppTextSize.Label,
+                                        fontFamily = mono
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showAvatarContactPicker = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentGreen)
+                ) {
+                    Text(
+                        text = "Done",
+                        color = colors.accentGreen.contrastingContentColor()
+                    )
+                }
+            },
+            dismissButton = {
+                if (avatarSelectedJids.isNotEmpty()) {
+                    TextButton(onClick = { onUpdateAvatarSelectedJids(emptySet()) }) {
+                        Text("Clear", color = colors.textSecondary)
+                    }
+                }
+            }
+        )
     }
 
     if (showCreateFolderDialog) {

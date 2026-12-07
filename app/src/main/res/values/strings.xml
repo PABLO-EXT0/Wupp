@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Wupp</string>
+    <string name="app_name" translatable="false">Wupp Fork</string>
     <string name="channel_realtime_name">Wupp Realtime Sync</string>
     <string name="channel_realtime_desc">Maintains encrypted companion session and local media vault</string>
     <!-- Common -->
@@ -238,6 +238,8 @@
     <string name="status_loading_media">Downloading status media…</string>
     <string name="status_tap_to_retry">Media unavailable locally — tap to retry</string>
     <string name="status_my_status">My status</string>
+    <string name="status_hide_muted">Hide Muted</string>
+    <string name="status_show_muted">Show Muted</string>
     <string name="status_viewers_title">Viewed by</string>
     <string name="status_viewers_empty">Viewers appear here when people see your status. If you turned off read receipts, you won\'t see who viewed it.</string>
     <string name="status_add_update">Tap to add status update</string>
@@ -888,6 +890,12 @@
     <string name="sticker_studio_change_photo">Change Photo</string>
     <string name="sticker_studio_choose_photo">Choose Photo</string>
     <string name="sticker_studio_sticker_preview">Sticker preview</string>
+    <string name="sticker_studio_attach_sound">Attach Sound</string>
+    <string name="sticker_studio_change_sound">Change Sound</string>
+    <string name="sticker_studio_remove_sound">Remove sound</string>
+    <string name="sticker_studio_sound_attached">Sound attached</string>
+    <string name="sticker_studio_preview_sound">Preview sound</string>
+    <string name="sticker_studio_stop_sound">Stop sound</string>
     <!-- Moved out of MessageHistorySheet.kt -->
     <string name="message_history_clear_chat_history">Clear Chat History?</string>
     <string name="message_history_clear_message_history">Clear Message History?</string>
@@ -2317,4 +2325,12 @@
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>
     </plurals>
+    <string name="view_once_mark_as_seen">Mark as Seen</string>
+    <string name="view_once_marked_as_seen">Marked as Seen</string>
+    <string name="view_once_download_only">Download</string>
+    <string name="view_once_download_without_seen">Download this view-once media locally without notifying the sender until you mark it as seen.</string>
+    <string name="view_once_marked_seen_tap_to_view">Marked as seen · Tap to view</string>
+    <string name="view_once_marked_seen_toast">Marked view-once media as seen</string>
+    <string name="message_waiting_for_connection">Waiting for connection…</string>
+    <string name="forwarding_progress_toast">Forwarding to %1$d/%2$d chats…</string>
 </resources>

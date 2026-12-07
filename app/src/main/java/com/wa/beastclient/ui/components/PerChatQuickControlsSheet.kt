@@ -96,6 +96,8 @@ fun PerChatQuickControlsSheet(
     onSetHideChatNamesAndDps: ((Boolean) -> Unit)? = null,
     onSetTextDirection: ((ChatTextDirection) -> Unit)? = null,
     onSetKeepHistory: ((Boolean) -> Unit)? = null,
+    contactsByJid: Map<String, com.wa.beastclient.data.db.ContactEntity> = emptyMap(),
+    lidToPn: Map<String, String> = emptyMap(),
     onDismiss: () -> Unit
 ) {
     val colors = LocalWaColors.current
@@ -104,7 +106,17 @@ fun PerChatQuickControlsSheet(
     var sendPlayed by remember(effectivePrivacy) { mutableStateOf(effectivePrivacy?.sendPlayedReceipts ?: false) }
     var sendTyping by remember(effectivePrivacy) { mutableStateOf(effectivePrivacy?.sendChatPresence ?: false) }
 
-    val displayName = chat?.name?.ifBlank { chatJid.substringBefore("@") } ?: chatJid.substringBefore("@")
+    val displayName = remember(chat, chatJid, contactsByJid, lidToPn) {
+        val cleanJid = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.stripDevice(chatJid)
+        com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+            jid = chatJid,
+            explicitName = chat?.name.orEmpty(),
+            chatsByJid = if (chat != null) mapOf(cleanJid to chat) else emptyMap(),
+            contactsByJid = contactsByJid,
+            lidToPn = lidToPn,
+            isGroup = chat?.isGroup == true
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

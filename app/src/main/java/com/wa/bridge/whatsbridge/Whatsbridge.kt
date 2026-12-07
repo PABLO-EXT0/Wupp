@@ -420,6 +420,11 @@ object Whatsbridge {
     fun setOutboundMediaMeta(filePath: String, width: Int, height: Int, thumbnailPath: String) =
         nativeSetOutboundMediaMeta(filePath, width, height, thumbnailPath)
 
+    /** Audio clip attached to the next send of [stickerPath]. Consumed once by the bridge. */
+    @JvmStatic
+    fun setOutboundStickerSound(stickerPath: String, audioPath: String, audioMime: String, durationSec: Int) =
+        nativeSetOutboundStickerSound(stickerPath, audioPath, audioMime, durationSec)
+
     /** Asks our phone for up to [count] messages older than the given one (#428). */
     fun requestOlderMessages(chatJid: String, oldestMsgId: String, oldestFromMe: Boolean, oldestTimestampMs: Long, count: Int) =
         nativeRequestOlderMessages(chatJid, oldestMsgId, oldestFromMe, oldestTimestampMs, count)
@@ -704,6 +709,7 @@ object Whatsbridge {
     private external fun nativeFetchGroupLockState(groupJid: String): Boolean
     private external fun nativeGetGroupInfoJson(groupJid: String): String?
     private external fun nativeSetOutboundMediaMeta(filePath: String, width: Int, height: Int, thumbnailPath: String)
+    private external fun nativeSetOutboundStickerSound(stickerPath: String, audioPath: String, audioMime: String, durationSec: Int)
     private external fun nativePostStatus(
         kind: String,
         text: String,

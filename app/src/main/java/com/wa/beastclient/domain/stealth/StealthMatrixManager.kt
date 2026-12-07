@@ -300,6 +300,16 @@ data class GlobalStealthConfig(
     val chatPreviewOnLongPress: Boolean = false,
     /** Statuses move on by themselves; off = each one stays until you tap (#363). */
     val statusAutoAdvance: Boolean = true,
+    /** Hide statuses from muted chats on the Updates tab and status viewer. */
+    val hideMutedStatuses: Boolean = true,
+    /** Normalized JIDs whose status updates are explicitly muted in Wupp. */
+    val mutedStatusJids: Set<String> = emptySet(),
+    /** Auto-archive contact profile pictures into the Media Vault on app open. */
+    val avatarVaultAutoFetchEnabled: Boolean = true,
+    /** When true, only selected contacts' profile pictures are auto-fetched on app open. */
+    val avatarVaultSelectedOnly: Boolean = false,
+    /** Canonical JIDs of contacts selected for avatar vault auto-fetch when selected-only is active. */
+    val avatarVaultSelectedJids: Set<String> = emptySet(),
     /** Ask before a tapped sticker is sent (#267). */
     val confirmStickerSend: Boolean = false,
     /** Bundle chat notifications under one summary, like the official app (#351). */
@@ -538,6 +548,11 @@ object StealthMatrixManager {
     private const val KEY_AUTO_RECORD_CALLS = "auto_record_calls"
     private const val KEY_CHAT_SOUNDS_ENABLED = "chat_sounds_enabled"
     private const val KEY_STATUS_AUTO_ADVANCE = "status_auto_advance"
+    private const val KEY_HIDE_MUTED_STATUSES = "hide_muted_statuses"
+    private const val KEY_MUTED_STATUS_JIDS = "muted_status_jids"
+    private const val KEY_AVATAR_VAULT_AUTO_FETCH = "avatar_vault_auto_fetch_enabled"
+    private const val KEY_AVATAR_VAULT_SELECTED_ONLY = "avatar_vault_selected_only"
+    private const val KEY_AVATAR_VAULT_SELECTED_JIDS = "avatar_vault_selected_jids"
     private const val KEY_CONFIRM_STICKER_SEND = "confirm_sticker_send"
     private const val KEY_GROUP_MESSAGE_NOTIFICATIONS = "group_message_notifications"
     private const val KEY_GHOST_PROFILES_ENABLED = "ghost_profiles_enabled"
@@ -726,6 +741,11 @@ object StealthMatrixManager {
             hideChatProfilePictures = prefs.getBoolean(KEY_HIDE_CHAT_PROFILE_PICTURES, false),
             chatPreviewOnLongPress = prefs.getBoolean(KEY_CHAT_PREVIEW_ON_LONG_PRESS, false),
             statusAutoAdvance = prefs.getBoolean(KEY_STATUS_AUTO_ADVANCE, true),
+            hideMutedStatuses = prefs.getBoolean(KEY_HIDE_MUTED_STATUSES, true),
+            mutedStatusJids = prefs.getStringSet(KEY_MUTED_STATUS_JIDS, emptySet())?.toSet() ?: emptySet(),
+            avatarVaultAutoFetchEnabled = prefs.getBoolean(KEY_AVATAR_VAULT_AUTO_FETCH, true),
+            avatarVaultSelectedOnly = prefs.getBoolean(KEY_AVATAR_VAULT_SELECTED_ONLY, false),
+            avatarVaultSelectedJids = prefs.getStringSet(KEY_AVATAR_VAULT_SELECTED_JIDS, emptySet())?.toSet() ?: emptySet(),
             confirmStickerSend = prefs.getBoolean(KEY_CONFIRM_STICKER_SEND, false),
             groupMessageNotifications = prefs.getBoolean(KEY_GROUP_MESSAGE_NOTIFICATIONS, true),
             ghostProfilesEnabled = prefs.getBoolean(KEY_GHOST_PROFILES_ENABLED, false),
@@ -752,6 +772,27 @@ object StealthMatrixManager {
             writeConfig(prefs.edit(), updated).apply()
         }
     }
+
+    fun setHideMutedStatuses(hide: Boolean) = updateConfig { it.copy(hideMutedStatuses = hide) }
+
+    fun setStatusSenderMuted(senderKey: String, muted: Boolean) {
+        val clean = senderKey.trim().substringBefore(":").lowercase()
+        if (clean.isBlank()) return
+        updateConfig { cfg ->
+            val next = cfg.mutedStatusJids.toMutableSet()
+            if (muted) next.add(clean) else next.remove(clean)
+            cfg.copy(mutedStatusJids = next)
+        }
+    }
+
+    fun setAvatarVaultAutoFetchEnabled(enabled: Boolean) =
+        updateConfig { it.copy(avatarVaultAutoFetchEnabled = enabled) }
+
+    fun setAvatarVaultSelectedOnly(selectedOnly: Boolean) =
+        updateConfig { it.copy(avatarVaultSelectedOnly = selectedOnly) }
+
+    fun setAvatarVaultSelectedJids(jids: Set<String>) =
+        updateConfig { it.copy(avatarVaultSelectedJids = jids.toSet()) }
 
     private fun writeConfig(editor: SharedPreferences.Editor, updated: GlobalStealthConfig): SharedPreferences.Editor =
             editor
@@ -852,6 +893,11 @@ object StealthMatrixManager {
                 .putBoolean(KEY_HIDE_CHAT_PROFILE_PICTURES, updated.hideChatProfilePictures)
                 .putBoolean(KEY_CHAT_PREVIEW_ON_LONG_PRESS, updated.chatPreviewOnLongPress)
                 .putBoolean(KEY_STATUS_AUTO_ADVANCE, updated.statusAutoAdvance)
+                .putBoolean(KEY_HIDE_MUTED_STATUSES, updated.hideMutedStatuses)
+                .putStringSet(KEY_MUTED_STATUS_JIDS, updated.mutedStatusJids.toSet())
+                .putBoolean(KEY_AVATAR_VAULT_AUTO_FETCH, updated.avatarVaultAutoFetchEnabled)
+                .putBoolean(KEY_AVATAR_VAULT_SELECTED_ONLY, updated.avatarVaultSelectedOnly)
+                .putStringSet(KEY_AVATAR_VAULT_SELECTED_JIDS, updated.avatarVaultSelectedJids.toSet())
                 .putBoolean(KEY_CONFIRM_STICKER_SEND, updated.confirmStickerSend)
                 .putBoolean(KEY_GROUP_MESSAGE_NOTIFICATIONS, updated.groupMessageNotifications)
                 .putBoolean(KEY_GHOST_PROFILES_ENABLED, updated.ghostProfilesEnabled)

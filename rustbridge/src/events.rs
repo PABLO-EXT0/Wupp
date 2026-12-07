@@ -31,6 +31,46 @@ async fn resolve_chat_alt_jid(client: &Client, jid: &Jid) -> String {
     }
 }
 
+fn format_wire_node_summary(node: Option<&whatsapp_rust::wacore_binary::Node>) -> String {
+    let Some(node) = node else {
+        return String::new();
+    };
+    let top_attrs = node
+        .attrs
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let children = node
+        .children()
+        .map(|items| {
+            items
+                .iter()
+                .map(|c| {
+                    let c_attrs = c
+                        .attrs
+                        .iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    if c_attrs.is_empty() {
+                        c.tag.to_string()
+                    } else {
+                        format!("{}({c_attrs})", c.tag)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default();
+    match (top_attrs.is_empty(), children.is_empty()) {
+        (true, true) => node.tag.to_string(),
+        (false, true) => format!("{}[{top_attrs}]", node.tag),
+        (true, false) => format!("{} children=[{children}]", node.tag),
+        (false, false) => format!("{}[{top_attrs}] children=[{children}]", node.tag),
+    }
+}
+
 /// Translates `whatsapp-rust` SDK events into Wupp's JSON event stream.
 pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, client: Arc<Client>) {
     if runtime.shutting_down.load(Ordering::Acquire) || !runtime.is_current_client(&client) {
@@ -38,6 +78,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
     }
     match &*event {
         Event::PairingQrCode(qr) => {
+            runtime.set_handshake_stage("QR_WAIT");
             runtime.emit_log(format!(
                 "[DIAG] QR_ISSUED timeoutSecs={}",
                 qr.timeout.as_secs()
@@ -50,6 +91,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             );
         }
         Event::PairingQrCodesExhausted(ex) => {
+            runtime.set_handshake_stage("QR_EXPIRED");
             runtime.connected.store(false, Ordering::SeqCst);
             runtime.emit_log(format!(
                 "[DIAG] QR_EXPIRED disconnected={}",
@@ -65,6 +107,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             );
         }
         Event::PairingCode(pc) => {
+            runtime.set_handshake_stage("PAIR_CODE_WAIT");
             runtime.emit_log("[DIAG] PAIR_CODE_ISSUED");
             runtime.emit_json(
                 "PAIR_CODE",
@@ -81,10 +124,13 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             // `515` (restart required) and complete the authenticated login (`gen=2`). Emitting
             // `PAIRED` keeps the UI on "Finishing link..." and prevents premature HomeScreen
             // or background IQ traffic from hitting the unauthenticated pairing socket.
+            runtime.set_handshake_stage("PAIR_SUCCESS_AWAITING_515");
             runtime.logged_in.store(true, Ordering::SeqCst);
             runtime.emit_log(format!(
-                "[DIAG] PAIR_SUCCESS platform={} deviceSlot={}",
-                ok.platform, ok.id.device
+                "[DIAG] PAIR_SUCCESS mode={} platform={} deviceSlot={}",
+                runtime.mode_label(),
+                ok.platform,
+                ok.id.device
             ));
             let own_jid = canonical_jid_str(&ok.id.to_string());
             runtime.emit_json(
@@ -97,11 +143,14 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             );
         }
         Event::PairError(err) => {
+            runtime.set_handshake_stage("PAIR_ERROR");
             runtime.connected.store(false, Ordering::SeqCst);
             runtime.logged_in.store(false, Ordering::SeqCst);
             runtime.emit_log(format!(
-                "[DIAG] PAIR_ERROR platform={} err={}",
-                err.platform, err.error
+                "[DIAG] PAIR_ERROR mode={} platform={} err={}",
+                runtime.mode_label(),
+                err.platform,
+                err.error
             ));
             runtime.emit_json(
                 "CONNECTION_STATE",
@@ -113,6 +162,7 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             );
         }
         Event::Connected(conn) => {
+            runtime.set_handshake_stage("AUTHENTICATED");
             runtime.connected.store(true, Ordering::SeqCst);
             {
                 // Own scheduled messages whose time passed while offline; local only.
@@ -195,50 +245,60 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
             }
         }
         Event::Disconnected(disc) => {
+            let prev_stage = runtime.handshake_stage();
+            runtime.set_handshake_stage(if prev_stage == "PAIR_SUCCESS_AWAITING_515" {
+                "POST_PAIR_RECONNECTING"
+            } else {
+                "DISCONNECTED"
+            });
             runtime.connected.store(false, Ordering::SeqCst);
-            runtime.emit_log(format!("[DIAG] DISCONNECTED reason={:?}", disc.reason));
+            runtime.emit_log(format!(
+                "[DIAG] DISCONNECTED mode={} prevStage={} reason={:?}",
+                runtime.mode_label(),
+                prev_stage,
+                disc.reason
+            ));
             runtime.emit_json(
                 "CONNECTION_STATE",
                 json!({
                     "state": "DISCONNECTED",
                     "reason": format!("{:?}", disc.reason),
+                    "stage": prev_stage,
+                    "mode": runtime.mode_label(),
                     "isLoggedIn": runtime.logged_in.load(Ordering::Relaxed),
                 }),
             );
         }
         Event::LoggedOut(out) => {
+            let prev_stage = runtime.handshake_stage();
+            runtime.set_handshake_stage("LOGGED_OUT");
             runtime.connected.store(false, Ordering::SeqCst);
             runtime.logged_in.store(false, Ordering::SeqCst);
             runtime.terminal_stop.store(true, Ordering::SeqCst);
             runtime.bump_session_gen();
+            let device_slot = client
+                .persistence_manager()
+                .get_device_snapshot()
+                .pn
+                .as_ref()
+                .map(|j| j.device)
+                .unwrap_or(0);
             let wire_code = out
                 .raw
                 .as_ref()
                 .and_then(|n| n.attrs.get("code"))
                 .map(|v| v.to_string())
                 .unwrap_or_default();
-            let raw_children: String = out
-                .raw
-                .as_ref()
-                .and_then(|n| n.children())
-                .map(|children| {
-                    children
-                        .iter()
-                        .map(|c| {
-                            let ctype = c
-                                .attrs
-                                .get("type")
-                                .map(|v| format!("(type={v})"))
-                                .unwrap_or_default();
-                            format!("{}{}", c.tag, ctype)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(",")
-                })
-                .unwrap_or_default();
+            let node_summary = format_wire_node_summary(out.raw.as_ref());
             runtime.emit_log(format!(
-                "[DIAG] LOGGED_OUT reason={:?} code={} onConnect={} children=[{}]",
-                out.reason, wire_code, out.on_connect, raw_children
+                "[DIAG] LOGGED_OUT mode={} stage={} deviceSlot={} reason={:?} code={} onConnect={} node=[{}]",
+                runtime.mode_label(),
+                prev_stage,
+                device_slot,
+                out.reason,
+                wire_code,
+                out.on_connect,
+                node_summary
             ));
             runtime.emit_json(
                 "CONNECTION_STATE",
@@ -246,6 +306,8 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
                     "state": "LOGGED_OUT",
                     "reason": format!("{:?}", out.reason),
                     "code": wire_code,
+                    "stage": prev_stage,
+                    "mode": runtime.mode_label(),
                     "isLoggedIn": false,
                 }),
             );
@@ -336,9 +398,11 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
         }
         Event::StreamError(se) => {
             runtime.emit_log(format!(
-                "[DIAG] STREAM_ERROR code={} tag={}",
+                "[DIAG] STREAM_ERROR mode={} stage={} code={} node=[{}]",
+                runtime.mode_label(),
+                runtime.handshake_stage(),
                 se.code,
-                se.raw.as_ref().map(|n| &*n.tag).unwrap_or("")
+                format_wire_node_summary(se.raw.as_ref())
             ));
             if se.code == "429" || se.code == "503" {
                 let wait_secs = if se.code == "429" { 180 } else { 60 };
@@ -1754,5 +1818,21 @@ mod member_label_tests {
         assert_eq!(out[0]["memberJids"], json!(["111@lid", "222@s.whatsapp.net"]));
         assert_eq!(out[0]["label"], "Moderator");
         assert_eq!(out[0]["labelTsMs"], 1_700_000_000_000_i64);
+    }
+
+    #[test]
+    fn wire_node_summary_formats_attrs_and_children() {
+        use whatsapp_rust::wacore_binary::builder::NodeBuilder;
+
+        let node = NodeBuilder::new("stream:error")
+            .attr("code", "516")
+            .children([NodeBuilder::new("conflict")
+                .attr("type", "device_removed")
+                .build()])
+            .build();
+        let summary = format_wire_node_summary(Some(&node));
+        assert!(summary.contains("stream:error[code=516]"));
+        assert!(summary.contains("conflict(type=device_removed)"));
+        assert_eq!(format_wire_node_summary(None), "");
     }
 }

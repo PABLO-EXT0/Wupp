@@ -5,6 +5,10 @@ import com.wa.beastclient.core.i18n.appString
 import android.graphics.BitmapFactory
 import android.view.ContextThemeWrapper
 import android.view.ViewGroup
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,9 +49,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
@@ -228,6 +234,30 @@ fun ChatEmojiPickerDock(
 
     // Continuous sticker list state
     val stickerGridState = rememberLazyGridState()
+
+    val stickerSoundPaths by com.wa.beastclient.core.service.WaRealtimeService.stickerSoundPaths.collectAsStateWithLifecycle()
+    val pickerContext = androidx.compose.ui.platform.LocalContext.current
+    val whatsAppStickerTreeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            scope.launch {
+                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    CustomStickerStore.getInstance(pickerContext).importWebpStickersFromTreeUri(treeUri)
+                }
+                res.onSuccess { summary ->
+                    val msg = if (summary.importedCount > 0) {
+                        "Imported ${summary.importedCount} WhatsApp stickers"
+                    } else {
+                        "No new stickers found (${summary.skippedCount} already imported)"
+                    }
+                    Toast.makeText(pickerContext, msg, Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(pickerContext, err.message ?: "Failed to import stickers", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -662,14 +692,14 @@ fun ChatEmojiPickerDock(
                     }
 
                     // Section index anchors for jumping and bottom bar highlights
-                    // Item 0 is always Create Sticker action
+                    // Items 0 and 1 are Create Sticker + Import WhatsApp actions
                     val customSectionCount = if (filteredCustom.isNotEmpty()) 1 + filteredCustom.size else 0
                     val favHeaderIndex = remember(customSectionCount, filteredRecent.size, filteredFavorites.size) {
-                        if (filteredFavorites.isNotEmpty()) 1 + customSectionCount + filteredRecent.size else -1
+                        if (filteredFavorites.isNotEmpty()) 2 + customSectionCount + filteredRecent.size else -1
                     }
                     val cuppyHeaderIndex = remember(customSectionCount, filteredRecent.size, filteredFavorites.size, filteredCuppy.size) {
                         if (filteredCuppy.isNotEmpty()) {
-                            1 + customSectionCount + filteredRecent.size + (if (filteredFavorites.isNotEmpty()) 1 + filteredFavorites.size else 0)
+                            2 + customSectionCount + filteredRecent.size + (if (filteredFavorites.isNotEmpty()) 1 + filteredFavorites.size else 0)
                         } else -1
                     }
 
@@ -695,11 +725,21 @@ fun ChatEmojiPickerDock(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                // 1. Tile 0: "Create sticker" green circular action button (Image 1)
+                                // 1. Tile 0: "Create sticker" & "Import WhatsApp" actions
                                 item(span = { GridItemSpan(1) }) {
                                     CreateStickerActionTile(
                                         colors = colors,
                                         onClick = latestOnCreateSticker
+                                    )
+                                }
+                                item(span = { GridItemSpan(1) }) {
+                                    ImportWhatsAppStickerTile(
+                                        colors = colors,
+                                        onClick = {
+                                            whatsAppStickerTreeLauncher.launch(
+                                                CustomStickerStore.whatsAppStickersInitialTreeUri()
+                                            )
+                                        }
                                     )
                                 }
 
@@ -719,6 +759,7 @@ fun ChatEmojiPickerDock(
                                             filePath = custom.filePath,
                                             colors = colors,
                                             isFavorite = false,
+                                            hasSound = custom.soundPath.isNotBlank(),
                                             onClick = { latestOnSendCustom(custom) },
                                             onLongClick = { contextStickerItem = custom }
                                         )
@@ -733,10 +774,12 @@ fun ChatEmojiPickerDock(
                                         messageId = stickerMsg.id,
                                         favoriteKeys = favoriteStickerKeys
                                     )
+                                    val hasSound = stickerMsg.durationSec > 0 || stickerSoundPaths.containsKey(stickerMsg.id)
                                     StickerPickerGridItem(
                                         filePath = stickerMsg.localMediaPath,
                                         colors = colors,
                                         isFavorite = isFav,
+                                        hasSound = hasSound,
                                         onClick = { latestOnStickerSelected(stickerMsg) },
                                         onLongClick = { contextStickerItem = stickerMsg }
                                     )
@@ -755,10 +798,12 @@ fun ChatEmojiPickerDock(
                                     }
 
                                     items(filteredFavorites, key = { "fav_${it.id}" }) { stickerMsg ->
+                                        val hasSound = stickerMsg.durationSec > 0 || stickerSoundPaths.containsKey(stickerMsg.id)
                                         StickerPickerGridItem(
                                             filePath = stickerMsg.localMediaPath,
                                             colors = colors,
                                             isFavorite = true,
+                                            hasSound = hasSound,
                                             onClick = { latestOnStickerSelected(stickerMsg) },
                                             onLongClick = { contextStickerItem = stickerMsg }
                                         )
@@ -1143,12 +1188,59 @@ private fun CreateStickerActionTile(
     }
 }
 
+@Composable
+private fun ImportWhatsAppStickerTile(
+    colors: WaColors,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(WuppRadius.Medium))
+            .background(if (colors.isDark) Color(0xFF141D22) else Color(0xFFF2F5F7))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(colors.pillActiveBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FolderOpen,
+                    contentDescription = "Import WhatsApp Stickers",
+                    tint = colors.accentGreen,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Import WA",
+                color = colors.textPrimary,
+                fontSize = WuppTextSize.Caption,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                lineHeight = 13.sp,
+                maxLines = 2
+            )
+        }
+    }
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun StickerPickerGridItem(
     filePath: String?,
     colors: WaColors,
     isFavorite: Boolean = false,
+    hasSound: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1191,6 +1283,25 @@ private fun StickerPickerGridItem(
                     .clip(RoundedCornerShape(WuppRadius.Small))
                     .background(colors.incomingBubble.copy(alpha = 0.35f))
             )
+        }
+
+        if (hasSound) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(2.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xD9000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = appString(R.string.sticker_studio_sound_attached),
+                    tint = colors.accentGreen,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
         }
 
         if (isFavorite) {

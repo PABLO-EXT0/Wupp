@@ -806,6 +806,9 @@ class WaRealtimeService : Service() {
         postConnectSyncJob = null
         missingAvatarSyncJob?.cancel()
         missingAvatarSyncJob = null
+        appOpenAvatarVaultJob?.cancel()
+        appOpenAvatarVaultJob = null
+        _avatarVaultFetchProgress.value = null
         synchronized(avatarBatchLock) {
             avatarBatchFlushJob?.cancel()
             avatarBatchFlushJob = null
@@ -858,7 +861,16 @@ class WaRealtimeService : Service() {
         runCatching { Whatsbridge.shutdownClient() }
             .onFailure { runCatching { Whatsbridge.disconnectClient() } }
         if (wipeSessionFiles) {
-            deleteRustSessionFiles(activeBridgeDataDir(applicationContext))
+            val activeDir = activeBridgeDataDir(applicationContext)
+            deleteRustSessionFiles(activeDir)
+            if (isAndroidCompanionEnabled(applicationContext)) {
+                writeAndroidCompanionConfigFile(
+                    appCtx = applicationContext,
+                    dataRoot = activeDir,
+                    enableViewOnce = true,
+                    preservePhoneId = false
+                )
+            }
         }
         val androidMode = isAndroidCompanionEnabled(applicationContext)
         _bridgeStatus.value = _bridgeStatus.value.copy(
@@ -1277,6 +1289,7 @@ class WaRealtimeService : Service() {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 syncAutoDownloadPolicy(applicationContext)
+                MessageOutbox.kick(applicationContext)
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
@@ -1679,6 +1692,16 @@ class WaRealtimeService : Service() {
                 )
                 if (st == "LOGGED_OUT") {
                     val isStaging = pendingViewOnceMigration != null
+                    val stage = json.optString("stage", "")
+                    val mode = json.optString(
+                        "mode",
+                        if (_bridgeStatus.value.isAndroidCompanion) "android_companion" else "web"
+                    )
+                    com.wa.beastclient.core.logging.AppLogManager.log(
+                        "WARN",
+                        "ConnectionMode",
+                        "[DIAG] Terminal LOGGED_OUT mode=$mode stage=$stage code=$code reason=$reason staging=$isStaging — wiping stale Rust credentials"
+                    )
                     clearSessionCachesBeforeSwitch()
                     _downloadingMediaIds.value = emptySet()
                     _failedMediaIds.value = emptyMap()
@@ -1729,6 +1752,10 @@ class WaRealtimeService : Service() {
                         if (lastLidHealElapsedMs == 0L || elapsed - lastLidHealElapsedMs >= 300_000L) {
                             lastLidHealElapsedMs = elapsed
                             healDuplicateLidChatsLocally(queryRustBridge = true)
+                        }
+                        if (pendingAppOpenAvatarVaultFetch) {
+                            pendingAppOpenAvatarVaultFetch = false
+                            runAvatarVaultFetch(force = false)
                         }
                         delay(4_000L)
                         if (shouldSkipBackgroundReconnect()) return@launch
@@ -2195,6 +2222,136 @@ class WaRealtimeService : Service() {
                     if (done) break
                     delay(4_000L)
                 }
+            }
+        }
+    }
+
+    private fun runAvatarVaultFetch(force: Boolean) {
+        if (!force && !StealthMatrixManager.config.value.avatarVaultAutoFetchEnabled) return
+        if (appOpenAvatarVaultJob?.isActive == true && !force) return
+        if (force) appOpenAvatarVaultJob?.cancel()
+
+        appOpenAvatarVaultJob = serviceScope.launch(Dispatchers.IO) {
+            try {
+                if (!runCatching { Whatsbridge.isConnected() }.getOrDefault(false)) {
+                    pendingAppOpenAvatarVaultFetch = true
+                    return@launch
+                }
+                val cfg = StealthMatrixManager.config.value
+                val resolveCanon: (String) -> String = { raw ->
+                    val stripped = stripJidDevice(raw)
+                    persistedLidToPn[stripped] ?: chatAliasToCanonical[stripped] ?: stripped
+                }
+                val contactsByJid = runCatching { dao.getAllContactsOnce() }.getOrDefault(emptyList())
+                    .associateBy { resolveCanon(it.jid) }
+                val chatsByJid = runCatching { dao.getAllChatsOnce() }.getOrDefault(emptyList())
+                    .associateBy { resolveCanon(it.jid) }
+
+                data class AvatarTarget(val jid: String, val displayName: String, val localAvatarPath: String?)
+
+                val selectedSet = cfg.avatarVaultSelectedJids
+                    .mapNotNull { resolveCanon(it).takeIf(String::isNotBlank) }
+                    .toSet()
+
+                val orderedTargets = LinkedHashMap<String, AvatarTarget>()
+                val sortedChats = chatsByJid.values.sortedByDescending { it.lastMessageTimestamp }
+                for (chat in sortedChats) {
+                    val jid = resolveCanon(chat.jid)
+                    if (jid.isBlank() || jid == "status@broadcast" || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) {
+                        continue
+                    }
+                    if (!cfg.avatarVaultSelectedOnly && jid.endsWith("@g.us")) continue
+                    if (cfg.avatarVaultSelectedOnly && jid !in selectedSet) continue
+                    val contact = contactsByJid[jid]
+                    val displayName = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+                        jid = jid,
+                        explicitName = chat.name.ifBlank { pushnameCache[jid].orEmpty() },
+                        chatsByJid = chatsByJid,
+                        contactsByJid = contactsByJid,
+                        lidToPn = persistedLidToPn
+                    )
+                    orderedTargets.putIfAbsent(
+                        jid,
+                        AvatarTarget(
+                            jid = jid,
+                            displayName = displayName,
+                            localAvatarPath = chat.avatarPath ?: contact?.avatarPath
+                        )
+                    )
+                }
+
+                for (contact in contactsByJid.values) {
+                    val jid = resolveCanon(contact.jid)
+                    if (jid.isBlank() || jid == "status@broadcast" || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) {
+                        continue
+                    }
+                    if (!cfg.avatarVaultSelectedOnly && jid.endsWith("@g.us")) continue
+                    if (cfg.avatarVaultSelectedOnly && jid !in selectedSet) continue
+                    val displayName = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+                        jid = jid,
+                        explicitName = pushnameCache[jid].orEmpty(),
+                        chatsByJid = chatsByJid,
+                        contactsByJid = contactsByJid,
+                        lidToPn = persistedLidToPn
+                    )
+                    orderedTargets.putIfAbsent(
+                        jid,
+                        AvatarTarget(
+                            jid = jid,
+                            displayName = displayName,
+                            localAvatarPath = contact.avatarPath
+                        )
+                    )
+                }
+
+                val targets = if (cfg.avatarVaultSelectedOnly) {
+                    orderedTargets.values.toList()
+                } else {
+                    orderedTargets.values.take(120)
+                }
+                if (targets.isEmpty()) return@launch
+
+                targets.forEachIndexed { idx, target ->
+                    if (!runCatching { Whatsbridge.isConnected() }.getOrDefault(false)) return@launch
+                    if (SystemClock.elapsedRealtime() < rateLimitedUntilElapsedMs) return@launch
+                    _avatarVaultFetchProgress.value = "Syncing pictures ${idx + 1}/${targets.size}…"
+
+                    val existingPath = target.localAvatarPath?.takeIf { it.isNotBlank() }
+                    if (existingPath != null) {
+                        val existingFile = File(existingPath)
+                        if (existingFile.exists() &&
+                            existingFile.length() > 0L &&
+                            !EagerMediaVault.isLowResAvatarFile(existingFile)
+                        ) {
+                            EagerMediaVault.archiveAvatarToVault(
+                                context = applicationContext,
+                                sourcePath = existingPath,
+                                jid = target.jid,
+                                displayName = target.displayName,
+                                timestampMs = existingFile.lastModified(),
+                                allowLowRes = false
+                            )
+                        }
+                    }
+
+                    val fetchedPath = runCatching {
+                        Whatsbridge.fetchFullProfilePicture(target.jid)
+                    }.getOrDefault("")
+                    if (fetchedPath.isNotBlank()) {
+                        EagerMediaVault.archiveAvatarToVault(
+                            context = applicationContext,
+                            sourcePath = fetchedPath,
+                            jid = target.jid,
+                            displayName = target.displayName,
+                            timestampMs = System.currentTimeMillis(),
+                            allowLowRes = false
+                        )
+                    }
+                    delay(250L)
+                }
+                EagerMediaVault.pruneLowResAvatarsInVault(applicationContext)
+            } finally {
+                _avatarVaultFetchProgress.value = null
             }
         }
     }
@@ -3928,7 +4085,33 @@ class WaRealtimeService : Service() {
         val avatarPath = json.optString("avatarPath")
         val aboutText = json.optString("aboutText")
         val ts = json.optLong("timestamp", System.currentTimeMillis())
+        val name = dao.getChat(jid)?.name?.takeIf { it.isNotBlank() }
+            ?: dao.getContact(jid)?.name?.takeIf { it.isNotBlank() }
+            ?: pushnameCache[jid]
+            ?: jid.substringBefore("@")
+        val prevAvatarPath = dao.getChat(jid)?.avatarPath ?: dao.getContact(jid)?.avatarPath
+        if (!prevAvatarPath.isNullOrBlank() && prevAvatarPath != avatarPath) {
+            val prevFile = File(prevAvatarPath)
+            if (!EagerMediaVault.isLowResAvatarFile(prevFile)) {
+                EagerMediaVault.archiveAvatarToVault(
+                    context = applicationContext,
+                    sourcePath = prevAvatarPath,
+                    jid = jid,
+                    displayName = name,
+                    timestampMs = prevFile.lastModified().takeIf { it > 0L } ?: (ts - 1_000L).coerceAtLeast(1L),
+                    allowLowRes = false
+                )
+            }
+        }
         if (avatarPath.isNotBlank()) {
+            EagerMediaVault.archiveAvatarToVault(
+                context = applicationContext,
+                sourcePath = avatarPath,
+                jid = jid,
+                displayName = name,
+                timestampMs = ts,
+                allowLowRes = false
+            )
             dao.updateChatAvatar(jid, avatarPath)
             dao.updateContactAvatar(jid, avatarPath)
             if (altJid.isNotBlank()) {
@@ -3941,7 +4124,6 @@ class WaRealtimeService : Service() {
             dao.updateContactAbout(jid, aboutText)
             if (altJid.isNotBlank()) dao.updateChatAbout(altJid, aboutText)
         }
-        val name = dao.getChat(jid)?.name ?: pushnameCache[jid] ?: jid.substringBefore("@")
         if (avatarPath.isNotBlank() || aboutText.isNotBlank()) {
             dao.insertProfileHistory(
                 ProfileHistoryEntity(
@@ -4130,6 +4312,8 @@ class WaRealtimeService : Service() {
         )
     }
 
+    data class ForwardProgress(val sent: Int, val total: Int)
+
     companion object {
         private const val TAG = "WaRealtimeService"
         const val CHANNEL_ID = "wa_realtime_channel"
@@ -4140,8 +4324,46 @@ class WaRealtimeService : Service() {
         const val OFFLINE_OUTBOUND_ERROR = "Wupp is in Offline mode — tap Offline to go Live"
         /** At most one status post from Wupp this often (#496), so a double tap never posts twice. */
         const val STATUS_POST_COOLDOWN_MS = 15_000L
-        const val MAX_FORWARD_RECIPIENTS = 5
+        const val MAX_FORWARD_RECIPIENTS = 50
+        const val FORWARD_BATCH_SIZE = 5
         const val META_AI_BOT_JID = "13135550002@bot"
+
+        private val _forwardProgress = MutableStateFlow<ForwardProgress?>(null)
+        val forwardProgress: StateFlow<ForwardProgress?> = _forwardProgress.asStateFlow()
+
+        private val _avatarVaultFetchProgress = MutableStateFlow<String?>(null)
+        val avatarVaultFetchProgress: StateFlow<String?> = _avatarVaultFetchProgress.asStateFlow()
+
+        @Volatile
+        private var lastAppOpenAvatarVaultFetchMs: Long = 0L
+
+        @Volatile
+        private var pendingAppOpenAvatarVaultFetch: Boolean = false
+
+        private var appOpenAvatarVaultJob: Job? = null
+
+        fun triggerAppOpenAvatarVaultFetch(context: Context, force: Boolean = false) {
+            if (!force && !StealthMatrixManager.config.value.avatarVaultAutoFetchEnabled) return
+            val elapsed = SystemClock.elapsedRealtime()
+            if (!force && lastAppOpenAvatarVaultFetchMs > 0L && (elapsed - lastAppOpenAvatarVaultFetchMs) < 15_000L) {
+                return
+            }
+            lastAppOpenAvatarVaultFetchMs = elapsed
+            val svc = instance
+            if (svc == null) {
+                pendingAppOpenAvatarVaultFetch = true
+                return
+            }
+            svc.runAvatarVaultFetch(force = force)
+        }
+
+        internal fun chunkForwardTargets(
+            targets: List<String>,
+            batchSize: Int = FORWARD_BATCH_SIZE
+        ): List<List<String>> = targets.chunked(batchSize.coerceAtLeast(1))
+
+        internal fun forwardBatchJitterMs(random: kotlin.random.Random = kotlin.random.Random.Default): Long =
+            500L + random.nextLong(701L)
         internal val DEFAULT_ANDROID_COMPANION_VERSION = listOf(2, 26, 48, 5)
         private const val EXP_VERSION_JSON_URL =
             "https://raw.githubusercontent.com/hanzalaramz/Wupp/main/exp_android_version.json"
@@ -4825,8 +5047,14 @@ class WaRealtimeService : Service() {
         }
         private const val ALIAS_PREFS_NAME = "wupp_jid_aliases"
         internal val persistedLidToPn = ConcurrentHashMap<String, String>()
+        private val _lidToPnFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+        val lidToPnFlow: StateFlow<Map<String, String>> = _lidToPnFlow.asStateFlow()
         @Volatile
         private var aliasesLoaded = false
+
+        private fun publishLidToPn() {
+            _lidToPnFlow.value = HashMap(persistedLidToPn)
+        }
 
         private val _activeUnreadDivider = MutableStateFlow<UnreadDividerState?>(null)
         val activeUnreadDivider: StateFlow<UnreadDividerState?> = _activeUnreadDivider.asStateFlow()
@@ -4957,12 +5185,14 @@ class WaRealtimeService : Service() {
                     }
                 }
                 aliasesLoaded = true
+                publishLidToPn()
             }
         }
 
         internal fun rememberAndPersistAliases(context: Context, pairs: List<Pair<String, String>>) {
             if (pairs.isEmpty()) return
             var editor: android.content.SharedPreferences.Editor? = null
+            var changed = false
             for ((lidJid, pnJid) in pairs) {
                 val cleanLid = lidJid.trim()
                 val cleanPn = pnJid.trim()
@@ -4971,6 +5201,7 @@ class WaRealtimeService : Service() {
                 if (existing != null && existing != cleanPn) ParticipantDisplayResolver.invalidateIdIndexes()
                 instance?.chatAliasToCanonical?.set(cleanLid, cleanPn)
                 if (existing != cleanPn) {
+                    changed = true
                     val activeEditor = editor ?: AccountManager.getScopedPreferences(context, ALIAS_PREFS_NAME).edit().also {
                         editor = it
                     }
@@ -4978,6 +5209,7 @@ class WaRealtimeService : Service() {
                 }
             }
             editor?.apply()
+            if (changed) publishLidToPn()
         }
 
         internal fun rememberAndPersistAlias(context: Context, lidJid: String, pnJid: String) {
@@ -4989,6 +5221,7 @@ class WaRealtimeService : Service() {
                 persistedLidToPn.clear()
                 ParticipantDisplayResolver.invalidateIdIndexes()
                 aliasesLoaded = false
+                publishLidToPn()
             }
             loadPersistedAliases(context)
         }
@@ -6131,11 +6364,11 @@ class WaRealtimeService : Service() {
                 msg.mimeType.equals("application/x-view-once-stub", ignoreCase = true)
 
         /**
-         * View-once media is only downloaded in View Once mode (native Android companion, test
-         * builds only). A standard companion is not meant to open it: the bubble asks the user to
-         * open it in the official app on the phone instead.
+         * View-once media can always be downloaded locally when keys exist without sending an
+         * automatic played/read receipt; the user decides when to mark it as seen.
          */
-        internal fun isViewOnceDownloadAllowed(isAndroidCompanion: Boolean): Boolean = isAndroidCompanion
+        internal fun isViewOnceDownloadAllowed(isAndroidCompanion: Boolean): Boolean =
+            isAndroidCompanion
 
         internal fun isViewOnceBlockedDownload(
             msg: MessageEntity,
@@ -6146,6 +6379,11 @@ class WaRealtimeService : Service() {
             (msg.isViewOnce && msg.viewOnceState == "STRIPPED") ||
                 (msg.msgType == "VIEW_ONCE_STRIPPED" && msg.viewOnceState == "STRIPPED") ||
                 (!userInitiated && isViewOnceStubWithoutKeys(msg))
+
+        fun downloadViewOnce(context: Context, msg: MessageEntity) {
+            if (msg.id.isBlank() || !msg.isViewOnce) return
+            requestMediaDownload(context, msg, userInitiated = true)
+        }
 
         fun downloadViewOnceAndMarkOpened(context: Context, msg: MessageEntity) {
             if (msg.id.isBlank() || !msg.isViewOnce) return
@@ -6216,7 +6454,7 @@ class WaRealtimeService : Service() {
         private val _stickerSoundPaths = MutableStateFlow<Map<String, String>>(emptyMap())
         val stickerSoundPaths: StateFlow<Map<String, String>> = _stickerSoundPaths.asStateFlow()
 
-        private fun rememberStickerSoundPath(stickerId: String, path: String) {
+        internal fun rememberStickerSoundPath(stickerId: String, path: String) {
             val current = _stickerSoundPaths.value
             val trimmed = if (current.size >= MAX_STICKER_SOUND_PATHS) {
                 current.entries.drop(current.size - MAX_STICKER_SOUND_PATHS + 1).associate { it.key to it.value }
@@ -6224,6 +6462,15 @@ class WaRealtimeService : Service() {
                 current
             }
             _stickerSoundPaths.value = trimmed + (stickerId to path)
+            instance?.applicationContext?.let { appCtx ->
+                if (path.isNotBlank() && File(path).let { it.exists() && it.length() > 0L }) {
+                    StickerFavoritesStore.getInstance(appCtx).attachSoundByMessageId(
+                        messageId = stickerId,
+                        sourceSoundPath = path,
+                        soundMimeType = com.wa.beastclient.data.media.inferStickerAudioMimeType(path)
+                    )
+                }
+            }
         }
 
         internal fun clearStickerSoundPaths() {
@@ -7019,11 +7266,10 @@ class WaRealtimeService : Service() {
             msg.isForwarded && msg.forwardingScore >= FREQUENTLY_FORWARDED_SCORE
 
         /**
-         * How many chats [msgs] can go to at once. Like WhatsApp: 5, or 1 when one of them was
-         * already forwarded many times.
+         * How many chats [msgs] can go to at once. Raised from 5 to [MAX_FORWARD_RECIPIENTS] with
+         * sequential batches of [FORWARD_BATCH_SIZE].
          */
-        fun forwardRecipientLimit(msgs: Collection<MessageEntity>): Int =
-            if (msgs.any { isFrequentlyForwarded(it) }) 1 else MAX_FORWARD_RECIPIENTS
+        fun forwardRecipientLimit(msgs: Collection<MessageEntity>): Int = MAX_FORWARD_RECIPIENTS
 
         suspend fun forwardMessageToChats(
             context: Context,
@@ -7067,49 +7313,20 @@ class WaRealtimeService : Service() {
                 } else {
                     nextForwardingScore(msg)
                 }
+                val batches = chunkForwardTargets(targets, FORWARD_BATCH_SIZE)
                 var forwardedCount = 0
+                var processedCount = 0
                 var firstErr: Throwable? = null
-                targets.forEachIndexed { idx, targetJid ->
-                    if (idx > 0) delay(1_200L)
-                    val res = when (upper) {
-                        "TEXT" -> sendTextMessage(
-                            context = context,
-                            chatJid = targetJid,
-                            text = msg.body.trim(),
-                            quoted = null,
-                            ghostMentionEveryone = false,
-                            forwardingScore = forwardingScore
-                        ).map { Unit }
-                        "CONTACT" -> {
-                            val bodyLines = msg.body.trim().lines()
-                            val name = bodyLines.firstOrNull()?.trim()?.ifBlank { "Contact" } ?: "Contact"
-                            val phone = if (bodyLines.size > 1) bodyLines[1].trim() else ""
-                            val vcard = "BEGIN:VCARD\nVERSION:3.0\nFN:$name\nTEL;TYPE=CELL:$phone\nEND:VCARD"
-                            sendContactMessage(
-                                context = context,
-                                chatJid = targetJid,
-                                displayName = name,
-                                phoneNumber = phone,
-                                vcard = vcard,
-                                quoted = null,
-                                forwardingScore = forwardingScore
-                            ).map { Unit }
+                _forwardProgress.value = ForwardProgress(0, targets.size)
+                try {
+                    batches.forEachIndexed { batchIdx, batch ->
+                        if (batchIdx > 0) {
+                            delay(forwardBatchJitterMs())
                         }
-                        "LOCATION" -> {
-                            val parsedLoc = com.wa.beastclient.ui.components.parseLocationPayload(msg.body, msg.mimeType)
-                            if (parsedLoc != null) {
-                                sendLocationMessage(
-                                    context = context,
-                                    chatJid = targetJid,
-                                    latitude = parsedLoc.latitude,
-                                    longitude = parsedLoc.longitude,
-                                    name = parsedLoc.title,
-                                    address = parsedLoc.address,
-                                    quoted = null,
-                                    forwardingScore = forwardingScore
-                                ).map { Unit }
-                            } else {
-                                sendTextMessage(
+                        batch.forEachIndexed { idx, targetJid ->
+                            if (idx > 0) delay(250L)
+                            val res = when (upper) {
+                                "TEXT" -> sendTextMessage(
                                     context = context,
                                     chatJid = targetJid,
                                     text = msg.body.trim(),
@@ -7117,75 +7334,118 @@ class WaRealtimeService : Service() {
                                     ghostMentionEveryone = false,
                                     forwardingScore = forwardingScore
                                 ).map { Unit }
+                                "CONTACT" -> {
+                                    val bodyLines = msg.body.trim().lines()
+                                    val name = bodyLines.firstOrNull()?.trim()?.ifBlank { "Contact" } ?: "Contact"
+                                    val phone = if (bodyLines.size > 1) bodyLines[1].trim() else ""
+                                    val vcard = "BEGIN:VCARD\nVERSION:3.0\nFN:$name\nTEL;TYPE=CELL:$phone\nEND:VCARD"
+                                    sendContactMessage(
+                                        context = context,
+                                        chatJid = targetJid,
+                                        displayName = name,
+                                        phoneNumber = phone,
+                                        vcard = vcard,
+                                        quoted = null,
+                                        forwardingScore = forwardingScore
+                                    ).map { Unit }
+                                }
+                                "LOCATION" -> {
+                                    val parsedLoc = com.wa.beastclient.ui.components.parseLocationPayload(msg.body, msg.mimeType)
+                                    if (parsedLoc != null) {
+                                        sendLocationMessage(
+                                            context = context,
+                                            chatJid = targetJid,
+                                            latitude = parsedLoc.latitude,
+                                            longitude = parsedLoc.longitude,
+                                            name = parsedLoc.title,
+                                            address = parsedLoc.address,
+                                            quoted = null,
+                                            forwardingScore = forwardingScore
+                                        ).map { Unit }
+                                    } else {
+                                        sendTextMessage(
+                                            context = context,
+                                            chatJid = targetJid,
+                                            text = msg.body.trim(),
+                                            quoted = null,
+                                            ghostMentionEveryone = false,
+                                            forwardingScore = forwardingScore
+                                        ).map { Unit }
+                                    }
+                                }
+                                "STICKER" -> sendMediaMessage(
+                                    context = context,
+                                    chatJid = targetJid,
+                                    sourceFile = preparedFile!!,
+                                    mimeType = "image/webp",
+                                    caption = "",
+                                    qualityMode = OutboundQualityMode.STICKER,
+                                    isVoiceNote = false,
+                                    durationSec = 0,
+                                    forwardingScore = forwardingScore,
+                                    reuseMediaFromId = msg.id
+                                ).map { Unit }
+                                "PTT", "AUDIO" -> sendMediaMessage(
+                                    context = context,
+                                    chatJid = targetJid,
+                                    sourceFile = preparedFile!!,
+                                    mimeType = msg.mimeType.ifBlank { "audio/ogg" },
+                                    caption = "",
+                                    // Standard keeps a music file an audio message; Original would send it as a file.
+                                    qualityMode = if (upper == "PTT") OutboundQualityMode.ORIGINAL else OutboundQualityMode.STANDARD,
+                                    isVoiceNote = (upper == "PTT"),
+                                    durationSec = msg.durationSec,
+                                    waveformCsvOverride = if (upper == "PTT") msg.waveformCsv else "",
+                                    forwardingScore = forwardingScore,
+                                    reuseMediaFromId = msg.id
+                                ).map { Unit }
+                                "IMAGE" -> sendMediaMessage(
+                                    context = context,
+                                    chatJid = targetJid,
+                                    sourceFile = preparedFile!!,
+                                    mimeType = msg.mimeType.ifBlank { "image/jpeg" },
+                                    caption = msg.body,
+                                    // The same photo, not squeezed again: like WhatsApp, and it lets the copy on
+                                    // WhatsApp's servers be reused.
+                                    qualityMode = OutboundQualityMode.ORIGINAL,
+                                    isVoiceNote = false,
+                                    durationSec = 0,
+                                    forwardingScore = forwardingScore,
+                                    reuseMediaFromId = msg.id
+                                ).map { Unit }
+                                "VIDEO" -> sendMediaMessage(
+                                    context = context,
+                                    chatJid = targetJid,
+                                    sourceFile = preparedFile!!,
+                                    mimeType = msg.mimeType.ifBlank { "video/mp4" },
+                                    caption = msg.body,
+                                    qualityMode = OutboundQualityMode.STANDARD,
+                                    isVoiceNote = false,
+                                    durationSec = msg.durationSec,
+                                    forwardingScore = forwardingScore,
+                                    reuseMediaFromId = msg.id
+                                ).map { Unit }
+                                else -> sendMediaMessage(
+                                    context = context,
+                                    chatJid = targetJid,
+                                    sourceFile = preparedFile!!,
+                                    mimeType = com.wa.beastclient.ui.components.resolveDocumentMimeType(msg, preparedFile),
+                                    caption = com.wa.beastclient.ui.components.resolveDocumentCaptionLine(msg.body),
+                                    qualityMode = OutboundQualityMode.ORIGINAL,
+                                    isVoiceNote = false,
+                                    durationSec = 0,
+                                    forwardingScore = forwardingScore,
+                                    reuseMediaFromId = msg.id
+                                ).map { Unit }
                             }
+                            res.onSuccess { forwardedCount++ }
+                                .onFailure { err -> if (firstErr == null) firstErr = err }
+                            processedCount++
+                            _forwardProgress.value = ForwardProgress(processedCount, targets.size)
                         }
-                        "STICKER" -> sendMediaMessage(
-                            context = context,
-                            chatJid = targetJid,
-                            sourceFile = preparedFile!!,
-                            mimeType = "image/webp",
-                            caption = "",
-                            qualityMode = OutboundQualityMode.STICKER,
-                            isVoiceNote = false,
-                            durationSec = 0,
-                            forwardingScore = forwardingScore,
-                            reuseMediaFromId = msg.id
-                        ).map { Unit }
-                        "PTT", "AUDIO" -> sendMediaMessage(
-                            context = context,
-                            chatJid = targetJid,
-                            sourceFile = preparedFile!!,
-                            mimeType = msg.mimeType.ifBlank { "audio/ogg" },
-                            caption = "",
-                            // Standard keeps a music file an audio message; Original would send it as a file.
-                            qualityMode = if (upper == "PTT") OutboundQualityMode.ORIGINAL else OutboundQualityMode.STANDARD,
-                            isVoiceNote = (upper == "PTT"),
-                            durationSec = msg.durationSec,
-                            waveformCsvOverride = if (upper == "PTT") msg.waveformCsv else "",
-                            forwardingScore = forwardingScore,
-                            reuseMediaFromId = msg.id
-                        ).map { Unit }
-                        "IMAGE" -> sendMediaMessage(
-                            context = context,
-                            chatJid = targetJid,
-                            sourceFile = preparedFile!!,
-                            mimeType = msg.mimeType.ifBlank { "image/jpeg" },
-                            caption = msg.body,
-                            // The same photo, not squeezed again: like WhatsApp, and it lets the copy on
-                            // WhatsApp's servers be reused.
-                            qualityMode = OutboundQualityMode.ORIGINAL,
-                            isVoiceNote = false,
-                            durationSec = 0,
-                            forwardingScore = forwardingScore,
-                            reuseMediaFromId = msg.id
-                        ).map { Unit }
-                        "VIDEO" -> sendMediaMessage(
-                            context = context,
-                            chatJid = targetJid,
-                            sourceFile = preparedFile!!,
-                            mimeType = msg.mimeType.ifBlank { "video/mp4" },
-                            caption = msg.body,
-                            qualityMode = OutboundQualityMode.STANDARD,
-                            isVoiceNote = false,
-                            durationSec = msg.durationSec,
-                            forwardingScore = forwardingScore,
-                            reuseMediaFromId = msg.id
-                        ).map { Unit }
-                        else -> sendMediaMessage(
-                            context = context,
-                            chatJid = targetJid,
-                            sourceFile = preparedFile!!,
-                            mimeType = com.wa.beastclient.ui.components.resolveDocumentMimeType(msg, preparedFile),
-                            caption = com.wa.beastclient.ui.components.resolveDocumentCaptionLine(msg.body),
-                            qualityMode = OutboundQualityMode.ORIGINAL,
-                            isVoiceNote = false,
-                            durationSec = 0,
-                            forwardingScore = forwardingScore,
-                            reuseMediaFromId = msg.id
-                        ).map { Unit }
                     }
-                    res.onSuccess { forwardedCount++ }
-                        .onFailure { err -> if (firstErr == null) firstErr = err }
+                } finally {
+                    _forwardProgress.value = null
                 }
 
                 if (forwardedCount == 0 && firstErr != null) {
@@ -7212,7 +7472,11 @@ class WaRealtimeService : Service() {
             /** Forward count, or [Whatsbridge.NOT_FORWARDED] for a new message. */
             forwardingScore: Int = Whatsbridge.NOT_FORWARDED,
             /** For a forward: the source message, whose copy on WhatsApp's servers is sent again. */
-            reuseMediaFromId: String = ""
+            reuseMediaFromId: String = "",
+            /** Attached audio clip for an outbound sound sticker (#403). */
+            soundPath: String = "",
+            soundMimeType: String = "",
+            soundDurationSec: Int = 0
         ): Result<MessageEntity> = withContext(Dispatchers.IO) {
             runCatching {
                 val dao = WaUiDatabase.getInstance(context).waDao()
@@ -7245,10 +7509,34 @@ class WaRealtimeService : Service() {
                         isVoiceNote = isVoiceNote
                     )
                 }
-                val effectiveDurationSec = if (msgType == "VIDEO" && durationSec <= 0) {
-                    probeOutboundVideoDurationSec(prepared.file)
-                } else {
-                    durationSec
+                val srcSoundFile = soundPath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                val (effectiveSoundPath, effectiveSoundMime, effectiveStickerSoundDuration) =
+                    if (msgType == "STICKER" && srcSoundFile != null) {
+                        val mediaDir = EagerMediaVault.mediaDir(context)
+                        val stagedSound = if (srcSoundFile.parentFile == mediaDir) {
+                            srcSoundFile
+                        } else {
+                            val ext = srcSoundFile.extension.ifBlank { "ogg" }
+                            val dest = File(mediaDir, "sticker_sound_${System.currentTimeMillis()}.$ext")
+                            runCatching { srcSoundFile.copyTo(dest, overwrite = true) }.getOrElse { srcSoundFile }
+                        }
+                        val dur = if (soundDurationSec > 0) {
+                            soundDurationSec
+                        } else {
+                            probeOutboundVideoDurationSec(stagedSound).coerceAtLeast(1)
+                        }
+                        Triple(
+                            stagedSound.absolutePath,
+                            soundMimeType.ifBlank { "audio/ogg; codecs=opus" },
+                            dur.coerceAtLeast(1)
+                        )
+                    } else {
+                        Triple("", "", 0)
+                    }
+                val effectiveDurationSec = when {
+                    effectiveSoundPath.isNotBlank() -> effectiveStickerSoundDuration
+                    msgType == "VIDEO" && durationSec <= 0 -> probeOutboundVideoDurationSec(prepared.file)
+                    else -> durationSec
                 }
                 val waveformCsv = if (isVoiceNote) {
                     waveformCsvOverride.trim().ifBlank {
@@ -7302,6 +7590,9 @@ class WaRealtimeService : Service() {
                     isForwarded = forwardingScore >= 0,
                     forwardingScore = forwardingScore.coerceAtLeast(0)
                 )
+                if (effectiveSoundPath.isNotBlank()) {
+                    rememberStickerSoundPath(entity.id, effectiveSoundPath)
+                }
                 if (isVoiceNote) SoundPoolManager.playPttSent() else SoundPoolManager.playSend()
                 val stored = MessageOutbox.submit(
                     context,
@@ -7322,7 +7613,10 @@ class WaRealtimeService : Service() {
                         height = outMeta?.height ?: 0,
                         thumbnailPath = outMeta?.thumbnail?.absolutePath.orEmpty(),
                         forwardingScore = forwardingScore,
-                        reuseMediaFromId = if (voActive) "" else reuseMediaFromId
+                        reuseMediaFromId = if (voActive || effectiveSoundPath.isNotBlank()) "" else reuseMediaFromId,
+                        soundPath = effectiveSoundPath,
+                        soundMimeType = effectiveSoundMime,
+                        soundDurationSec = effectiveStickerSoundDuration
                     )
                 )
                 if (isVoiceNote) {
