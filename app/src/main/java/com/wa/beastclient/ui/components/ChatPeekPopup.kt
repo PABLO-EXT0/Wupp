@@ -135,14 +135,15 @@ internal fun resolvePeekSenderLabel(
             prefixPushWithTilde = false
         ).primary
         if (resolved.isNotBlank()) return resolved
+        return com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+            jid = cleanJid,
+            explicitName = msg.senderName,
+            chatsByJid = chatsByJid,
+            contactsByJid = contactsByJid,
+            lidToPn = lidToPn
+        ).takeIf { it.isNotBlank() }
     }
-    return com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
-        jid = cleanJid,
-        explicitName = msg.senderName,
-        chatsByJid = chatsByJid,
-        contactsByJid = contactsByJid,
-        lidToPn = lidToPn
-    ).takeIf { it.isNotBlank() }
+    return cleanJid.substringBefore("@").takeIf { it.isNotBlank() }
 }
 
 /**
