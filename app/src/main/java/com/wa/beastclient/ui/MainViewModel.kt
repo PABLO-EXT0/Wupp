@@ -38,6 +38,8 @@ import com.wa.beastclient.data.media.CuppyPackManager
 import com.wa.beastclient.data.media.CustomStickerItem
 import com.wa.beastclient.data.media.CustomStickerStore
 import com.wa.beastclient.data.media.EagerMediaVault
+import com.wa.beastclient.data.media.extensionOfName
+import com.wa.beastclient.data.media.outboundDocumentName
 import com.wa.beastclient.data.media.OutboundVideoPreparer
 import com.wa.beastclient.data.media.OutboundVideoResult
 import com.wa.beastclient.data.media.VideoSendAction
@@ -440,6 +442,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val autoUpdateEnabled: StateFlow<Boolean> = WuppUpdater.autoCheckEnabled
     val includePreReleases: StateFlow<Boolean> = WuppUpdater.includePreReleases
     val showUpdatePrompt: StateFlow<Boolean> = WuppUpdater.showPromptDialog
+    val updatePopupEnabled: StateFlow<Boolean> = WuppUpdater.promptEnabled
 
     val lockedChatsRevealed: StateFlow<Boolean> = AppLockManager.lockedChatsRevealed
 
@@ -657,6 +660,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 WaRealtimeService.findKnownAliasesForBatch(appContext, senders.filter { it !in saved })
             }.getOrDefault(emptyMap())
             groupsWithUnsavedSender(rows, saved, aliases)
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptySet())
+
+    /**
+     * Saved or not, per chat, as the bridge's own contact store says (the saved names synced from
+     * your phone). It survives a fresh app database, when the contacts table is still empty.
+     * Per account; a contact you save later shows up through the contacts table instead.
+     */
+    private val bridgeSavedByJid = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private var bridgeSavedAccount: Any? = null
+
+    /** Jids from [jids] that the bridge knows under a saved name; null when it can't tell. */
+    private fun bridgeSavedJids(jids: List<String>, account: Any): Set<String>? {
+        if (bridgeSavedAccount !== account) {
+            bridgeSavedByJid.clear()
+            bridgeSavedAccount = account
+        }
+        val unknown = jids.filter { !bridgeSavedByJid.containsKey(it) }
+        for (chunk in unknown.chunked(80)) {
+            val raw = runCatching { WaRealtimeService.resolveParticipantNamesJson(chunk.joinToString(",")) }.getOrNull()
+            val obj = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+            // No answer (bridge not ready): don't guess, or every chat would get a "~".
+            if (obj == null || obj.length() == 0) return null
+            for (jid in chunk) {
+                val item = obj.optJSONObject(jid)
+                if (item != null) bridgeSavedByJid[jid] = item.optString("savedName").isNotBlank()
+            }
+        }
+        return jids.filterTo(HashSet()) { bridgeSavedByJid[it] == true }
+    }
+
+    /**
+     * Private chats with someone you haven't saved, so the chat list can show "~ Name" like
+     * WhatsApp does for unsaved people. Saved means saved in the contacts table (as for
+     * [groupsWithUnsavedLastSender]) or under a saved name in the bridge's contact store.
+     */
+    val unsavedPrivateChats: StateFlow<Set<String>> = activeDaoFlow
+        .flatMapLatest { d ->
+            combine(d.observeChats(true), d.observeContacts()) { chats, contacts -> Triple(d, chats, contacts) }
+        }
+        .throttleLatest(DB_LIST_THROTTLE_MS)
+        .map { (account, chats, contacts) ->
+            val saved = contacts.asSequence().filter { it.isSaved }.map { normalizeSenderJid(it.jid) }.toHashSet()
+            val people = chats.filter { isPersonChatJid(it.jid) && !it.isGroup }.map { normalizeSenderJid(it.jid) }
+            val aliases = runCatching {
+                WaRealtimeService.findKnownAliasesForBatch(appContext, people.filter { it !in saved })
+            }.getOrDefault(emptyMap())
+            val candidates = people.filter { it !in saved && aliases[it]?.let { a -> normalizeSenderJid(a) in saved } != true }
+            if (candidates.isEmpty()) return@map emptySet()
+            val fromBridge = bridgeSavedJids(candidates, account) ?: return@map emptySet()
+            unsavedPersonChats(people, saved + fromBridge, aliases)
         }
         .distinctUntilChanged()
         .flowOn(Dispatchers.IO)
@@ -1251,6 +1307,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 fontStyle = if (enabled) com.wa.beastclient.ui.theme.WuppFontStyle.SYSTEM else com.wa.beastclient.ui.theme.WuppFontStyle.ROBO_CLEAN
             )
         }
+    }
+
+    fun setFollowSystemTheme(enabled: Boolean) {
+        StealthMatrixManager.updateConfig { it.copy(followSystemTheme = enabled) }
     }
 
     fun setPureBlackOled(enabled: Boolean) {
@@ -2565,7 +2625,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun stageMediaForPreview(uri: Uri, rawMimeType: String?): StagedOutboundMedia? {
         val detectedMime = runCatching { appContext.contentResolver.getType(uri) }.getOrNull()
-        val resolvedMime = resolveEffectiveMediaMimeType(rawMimeType, detectedMime)
+        var resolvedMime = resolveEffectiveMediaMimeType(rawMimeType, detectedMime)
+        val isPhotoOrVideo = resolvedMime.startsWith("image/", ignoreCase = true) ||
+            resolvedMime.startsWith("video/", ignoreCase = true)
+        // Documents keep the name they had in the other app, like in WhatsApp.
+        val displayName = if (isPhotoOrVideo) null else EagerMediaVault.queryDisplayName(appContext, uri)
+        if (resolvedMime.equals("application/octet-stream", ignoreCase = true)) {
+            // An unknown type gets a better one from the name ("Report.docx"), so it opens right.
+            extensionOfName(displayName)
+                ?.let { android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+                ?.takeIf { it.startsWith("application/", ignoreCase = true) }
+                ?.let { resolvedMime = it }
+        }
         val ext = when {
             resolvedMime.contains("png", ignoreCase = true) -> "png"
             resolvedMime.contains("webp", ignoreCase = true) -> "webp"
@@ -2579,9 +2650,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             resolvedMime.contains("vcard", ignoreCase = true) || resolvedMime.contains("vcf", ignoreCase = true) -> "vcf"
             resolvedMime.startsWith("video/", ignoreCase = true) -> "mp4"
             resolvedMime.startsWith("image/", ignoreCase = true) -> "jpg"
-            else -> "bin"
+            else -> android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(resolvedMime.lowercase()) ?: "bin"
         }
-        val copied = EagerMediaVault.copyUriToCacheFile(appContext, uri, ext)
+        val copied = if (isPhotoOrVideo) {
+            EagerMediaVault.copyUriToCacheFile(appContext, uri, ext)
+        } else {
+            val fileName = outboundDocumentName(
+                displayName = displayName,
+                extFromMime = ext,
+                fallbackBase = "file_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+            )
+            EagerMediaVault.copyUriToNamedFile(appContext, uri, fileName)
+        }
         if (copied == null) {
             showToast(appString(R.string.main_view_model_unable_to_read_selected_file))
             return null
@@ -2874,6 +2954,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 allowUnsavedColdStart = allowUnsavedColdStart
             ).onFailure { err ->
                 showToast(err.message ?: appString(R.string.main_view_model_failed_to_send_gif))
+            }
+        }
+    }
+
+    private val syncedFavoriteFetch = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val syncedFavoriteFailures = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Fetches the pictures of stickers favorited in the official app, when the sticker panel opens.
+     * One at a time, a limited number per opening, and each one only once: it's kept afterwards.
+     * One that fails isn't retried until Wupp restarts.
+     */
+    fun fetchSyncedFavoriteStickers() {
+        if (!syncedFavoriteFetch.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!runCatching { com.wa.bridge.whatsbridge.Whatsbridge.isConnected() }.getOrDefault(false)) return@launch
+                stickerFavoritesStore.syncedWaitingForPicture()
+                    .filterNot { it in syncedFavoriteFailures }
+                    .take(SYNCED_FAVORITES_PER_OPEN)
+                    .forEach { id ->
+                        val path = runCatching {
+                            com.wa.bridge.whatsbridge.Whatsbridge.downloadSyncedFavoriteSticker(id)
+                        }.getOrDefault("")
+                        if (path.isNotBlank()) {
+                            stickerFavoritesStore.attachSyncedPicture(id, path)
+                        } else {
+                            syncedFavoriteFailures.add(id)
+                        }
+                    }
+            } finally {
+                syncedFavoriteFetch.set(false)
             }
         }
     }
@@ -3328,6 +3440,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissUpdatePrompt(skipVersion: Boolean = false) {
         WuppUpdater.dismissPromptDialog(appContext, skipVersion = skipVersion)
+    }
+
+    fun setUpdatePopupEnabled(enabled: Boolean) {
+        WuppUpdater.setPromptEnabled(appContext, enabled)
     }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
@@ -3908,6 +4024,9 @@ internal fun resolveVoicePauseSupported(sdkInt: Int, isOpusRecorder: Boolean): B
  * Merges persisted favorite sticker records (durable local copies) with uncapped local DB stickers
  * matching [favoriteKeys], newest-favorited first, deduplicated cleanly without blank-key collisions.
  */
+/** How many favorites from the phone get their picture fetched each time the sticker panel opens. */
+private const val SYNCED_FAVORITES_PER_OPEN = 24
+
 internal fun resolveFavoriteStickerEntities(
     allLocalStickers: List<MessageEntity>,
     favoriteRecords: List<FavoriteStickerRecord>,
@@ -4010,6 +4129,22 @@ internal fun normalizeSenderJid(jid: String): String {
     val clean = jid.trim()
     if (!clean.contains("@")) return clean
     return clean.substringBefore("@").substringBefore(":") + "@" + clean.substringAfter("@")
+}
+
+/** A one-to-one chat with a person (not a group, channel, broadcast or status). */
+internal fun isPersonChatJid(jid: String): Boolean =
+    jid.endsWith("@s.whatsapp.net", ignoreCase = true) || jid.endsWith("@lid", ignoreCase = true)
+
+/** Person chats that are neither saved nor known under a saved alias (lid ↔ phone). */
+internal fun unsavedPersonChats(
+    chatJids: List<String>,
+    savedJids: Set<String>,
+    aliases: Map<String, String>
+): Set<String> {
+    return chatJids.asSequence()
+        .map { normalizeSenderJid(it) }
+        .filter { jid -> jid !in savedJids && aliases[jid]?.let { normalizeSenderJid(it) in savedJids } != true }
+        .toSet()
 }
 
 /** Group jids whose last sender is neither saved nor known under a saved alias (lid ↔ phone). */

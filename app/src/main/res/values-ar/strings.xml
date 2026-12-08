@@ -89,6 +89,7 @@
     <string name="chat_sticker_empty_title">لا توجد ملصقات بعد</string>
     <string name="chat_sticker_empty_desc">ستظهر هنا تلقائيًا الملصقات التي تستلمها أو ترسلها في دردشات واتساب.</string>
     <string name="chat_sticker_favorites_title">المفضلة</string>
+    <string name="chat_sticker_favorites_empty">لا توجد ملصقات مفضلة بعد. اضغط مطولاً على ملصق لإضافته. الملصقات التي تضيفها إلى المفضلة على هاتفك تظهر هنا أيضاً.</string>
     <string name="chat_sticker_recent_title">الأخيرة</string>
     <string name="chat_sticker_create_title">إنشاء ملصق</string>
     <string name="chat_sticker_empty_favorites">لا توجد ملصقات مفضلة بعد.\nاضغط مطولًا على أي ملصق لإضافته إلى المفضلة.</string>
@@ -186,7 +187,8 @@
     <string name="settings_look_classic_ui_title">النمط الكلاسيكي المسطح</string>
     <string name="settings_look_classic_ui_subtitle">استبدال الأشرطة الزجاجية العائمة في الأشرطة العلوية وشريط التنقل ومربع الكتابة بأشرطة مسطحة صلبة</string>
     <string name="settings_look_smooth_mode_title">الوضع السلس</string>
-    <string name="settings_look_smooth_mode_subtitle">يوقف تأثير الزجاج الضبابي المباشر ليبقى التمرير سلسًا. يفعّله Wupp تلقائيًا على الهواتف الأقل قوة.</string>
+    <string name="settings_look_smooth_mode_subtitle">يوقف تأثير الزجاج الضبابي المباشر ليبقى التمرير سلسًا. يفعّله Wupp تلقائيًا على الهواتف الأقل قوة، أو عندما يبقى التمرير بطيئًا.</string>
+    <string name="smooth_mode_auto_enabled">كان التمرير بطيئًا، لذا شغّل Wupp الوضع السلس. يمكنك إيقافه من الإعدادات.</string>
     <string name="settings_look_compact_rows_title">قائمة دردشات مضغوطة</string>
     <string name="settings_look_compact_rows_subtitle">مسافات رأسية أضيق لعرض دردشات أكثر على الشاشة</string>
     <string name="settings_look_seconds_title">إظهار الثواني في الأوقات</string>
@@ -460,6 +462,8 @@
     <string name="ui_telegram_community_join_telegram">الانضمام إلى تيليجرام</string>
     <string name="ui_telegram_community_not_now">ليس الآن</string>
     <string name="ui_theme_picker_material_you_dynamic_colors">ألوان Material You الديناميكية</string>
+    <string name="theme_follow_phone_title">اتباع مظهر الهاتف</string>
+    <string name="theme_follow_phone_subtitle">فاتح أو داكن، مثل هاتفك</string>
     <string name="ui_theme_picker_pure_black_oled_mode">وضع OLED الأسود الخالص</string>
     <string name="ui_theme_picker_true_000000_black_surfaces_chrome">خلفيات وأشرطة سوداء حقيقية ‎#000000</string>
     <string name="ui_theme_picker_outgoing_bubble_tint">لون فقاعة الرسائل الصادرة</string>
@@ -589,6 +593,16 @@
     <string name="ui_home_real_time_sync_stays_100">• تبقى المزامنة الفورية نشطة 100%\n• تستمر تنبيهات الرسائل وأصواتها بالعمل</string>
     <string name="ui_home_open_setting">فتح الإعداد</string>
     <string name="ui_home_select_contact">اختر جهة اتصال</string>
+    <plurals name="select_contact_count">
+        <item quantity="zero">%1$d جهة اتصال</item>
+        <item quantity="one">جهة اتصال واحدة</item>
+        <item quantity="two">جهتا اتصال</item>
+        <item quantity="few">%1$d جهات اتصال</item>
+        <item quantity="many">%1$d جهة اتصال</item>
+        <item quantity="other">%1$d جهة اتصال</item>
+    </plurals>
+    <string name="select_contact_section_whatsapp">جهات الاتصال على واتساب</string>
+    <string name="select_contact_more_options">خيارات أخرى</string>
     <string name="ui_home_new_contact">جهة اتصال جديدة</string>
     <string name="ui_home_link_companion_device">ربط جهاز مساعد</string>
     <string name="ui_home_enter_your_full_phone_number">أدخل رقم هاتفك الكامل مع رمز الدولة (أرقام فقط، مثل 15551234567) لطلب رمز ربط Wupp من 8 أحرف:</string>
@@ -1253,6 +1267,8 @@
     <string name="home_open_a_pre_filled_bug_report">افتح تقرير خطأ معبأ مسبقًا على GitHub</string>
     <string name="home_report_a_bug_issue">الإبلاغ عن خطأ / مشكلة</string>
     <string name="home_tester_channel_fetches_github_pre_releases">قناة المختبرين — تجلب الإصدارات التجريبية من GitHub قبل الإطلاق العام.</string>
+    <string name="settings_update_popup_title">نافذة التحديث</string>
+    <string name="settings_update_popup_subtitle">إظهار نافذة عند صدور إصدار جديد. عند الإيقاف، تظهر الإصدارات الجديدة هنا فقط.</string>
     <string name="home_receive_pre_release_updates">استلام التحديثات التجريبية</string>
     <string name="home_check_for_updates">البحث عن تحديثات</string>
     <string name="home_updates_amp_github_support">التحديثات ودعم GitHub</string>
@@ -2164,6 +2180,7 @@
     <string name="call_group_participant">مشارك</string>
     <string name="chat_forwarded">معاد توجيهها</string>
     <string name="chat_forwarded_many_times">معاد توجيهها مرات عديدة</string>
+    <string name="chat_broadcast_message">بث</string>
     <string name="forward_many_times_one_chat">تمت إعادة توجيهها مرات عديدة، لذا يمكن إرسالها إلى دردشة واحدة في كل مرة.</string>
     <string name="home_hide_forwarded_flag">إخفاء علامة إعادة التوجيه</string>
     <string name="home_hide_forwarded_flag_info">عند التشغيل، تُرسل الرسائل التي تعيد توجيهها من Wupp كرسائل جديدة، فلا يرى المستلمون علامة \"معاد توجيهها\". عند الإيقاف، تظهر العلامة مثل واتساب.</string>
@@ -2182,7 +2199,7 @@
     <string name="notification_action_muted">تم كتم الدردشة</string>
     <string name="notification_action_mute_failed">تعذّر كتم هذه الدردشة</string>
     <string name="settings_look_meta_ai_button_title">زر Meta AI</string>
-    <string name="settings_look_meta_ai_button_subtitle">يعرض زرًا صغيرًا لـ Meta AI فوق زر دردشة جديدة. يظهر بعد أن تكون لديك دردشة مع Meta AI في Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">يفتح دردشتك مع Meta AI من شاشة الدردشات، مثل واتساب. اختر مكان الزر أو أوقفه.</string>
     <string name="chat_lists_mute_all">كتم كل الدردشات في هذه القائمة</string>
     <string name="chat_lists_unmute_all">إلغاء كتم كل الدردشات في هذه القائمة</string>
     <plurals name="chat_lists_muted_count">
@@ -2220,4 +2237,10 @@
         <item quantity="many">%1$d يومًا</item>
         <item quantity="other">%1$d يوم</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">فوق زر دردشة جديدة</string>
+    <string name="settings_meta_ai_place_top">في الشريط العلوي</string>
+    <string name="settings_meta_ai_place_off">إيقاف</string>
+    <string name="applock_notif_content_title">عرض الرسائل في الإشعارات أثناء القفل</string>
+    <string name="applock_notif_content_subtitle">تظهر الأسماء ونص الرسائل في التنبيهات حتى عندما يكون Wupp مقفلًا. تبقى الدردشات المقفلة مخفية.</string>
+    <string name="share_nothing_readable">تعذّر على Wupp قراءة ما تمت مشاركته. حاول مشاركته مرة أخرى.</string>
 </resources>

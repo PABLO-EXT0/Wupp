@@ -87,3 +87,14 @@ Whenever adding a feature, screen, setting, dialog, notification, error message,
 4. **Respect right-to-left layouts:** Arabic uses RTL. Use `start`/`end` instead of `left`/`right`, avoid fixed-direction icons for "back"/"next" arrows, and check that new layouts still look right when mirrored.
 5. **Leave room for longer text:** Translations are often 30–50% longer than English. Avoid fixed widths and single-line clipping on buttons and labels; allow wrapping or ellipsis where it makes sense.
 6. **Report it:** Include a short `Translations` note in the response listing what was translated, what was intentionally left untranslated, and why.
+
+## Hard Rule: Always Match Official WhatsApp's Friendly, Modern UI
+
+Whenever building or changing any screen, sheet, dialog, button, gesture, or flow in Wupp:
+
+1. **Start from how official WhatsApp does it:** Check how the current official Android app handles the same thing (where it lives, how you open it, what it shows, the gestures, the order of steps) and match that flow so people never have to relearn anything.
+   - **Example:** scheduling a message. Instead of a menu and a form, it became long-press Send, then a bottom sheet with day and time wheels and one slim send button, just like WhatsApp (#513, #514, #515).
+2. **Keep it simple and modern:** Fewest taps, clear labels, Material 3 / Compose patterns, smooth motion, comfortable touch targets, dark and light mode, and right-to-left layouts. Drop extra options WhatsApp doesn't show unless they're a Wupp privacy feature.
+3. **Match the feel, not the assets:** Same layout, flow, and behavior, but never copy WhatsApp's icons, sounds, fonts, illustrations, or branding. Use Material or our own assets, and keep the `DMCA / Takedown Risk` rule.
+4. **Say when Wupp differs on purpose:** If something should work differently from WhatsApp (a privacy feature, a missing protocol piece), say so in the response and keep the rest familiar.
+5. **Report it:** Include a short `Matches WhatsApp` note in the response: what WhatsApp does, what Wupp now does, and any gap left.

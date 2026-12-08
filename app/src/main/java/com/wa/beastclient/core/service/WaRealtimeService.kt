@@ -383,7 +383,8 @@ class WaRealtimeService : Service() {
         nameHint: String? = null
     ): String {
         val jid = stripJidDevice(rawJid)
-        val alt = stripJidDevice(rawAltJid)
+        // Someone else's chat never pairs with your own number or LID (it would land in "You").
+        val alt = stripJidDevice(rawAltJid).let { if (isMixedSelfPair(jid, it)) "" else it }
         if (jid.isBlank()) return jid
         if (jid.endsWith("@g.us") || jid.endsWith("@newsletter") || jid == "status@broadcast") {
             return jid
@@ -456,7 +457,7 @@ class WaRealtimeService : Service() {
             val item = arr.optJSONObject(i) ?: continue
             val pn = stripJidDevice(item.optString("pn"))
             val lid = stripJidDevice(item.optString("lid"))
-            if (pn.endsWith("@s.whatsapp.net") && lid.endsWith("@lid")) {
+            if (pn.endsWith("@s.whatsapp.net") && lid.endsWith("@lid") && !isMixedSelfPair(lid, pn)) {
                 pairs.add(lid to pn)
                 if (activeChatJid.value == lid) activeChatJid.value = pn
             }
@@ -480,7 +481,9 @@ class WaRealtimeService : Service() {
         val localLids = dao.collectLocalLidJids()
         if (localLids.isNotEmpty()) {
             for ((lid, pn) in persistedLidToPn.entries.toList()) {
-                if (lid.endsWith("@lid") && pn.endsWith("@s.whatsapp.net") && localLids.contains(lid)) {
+                if (lid.endsWith("@lid") && pn.endsWith("@s.whatsapp.net") && localLids.contains(lid) &&
+                    !isMixedSelfPair(lid, pn)
+                ) {
                     dao.mergeDuplicateChatAlias(canonicalJid = pn, duplicateJid = lid)
                     markDuplicateLidCleaned(lid)
                 }
@@ -736,6 +739,8 @@ class WaRealtimeService : Service() {
                     healPrefs.edit().putBoolean("newsletter_unread_healed_v1", true).apply()
                 }
                 dao.cleanupEmptyProtocolChats()
+                // Broadcast list messages from older builds were saved under the hidden list chat.
+                dao.moveBroadcastListMessagesToSenders()
                 dao.clearStaleUnpinnedPinOrders()
                 dao.clearAllOnline()
                 dao.clearGroupJidSendersOnMessages()
@@ -1608,6 +1613,7 @@ class WaRealtimeService : Service() {
                     }
                 }
                 if (pendingViewOnceMigration == null && own.endsWith("@s.whatsapp.net") && ownLid.endsWith("@lid")) {
+                    noteSelfIdentityAndDropMixedAliases(applicationContext, ownPn = own, ownLid = ownLid)
                     rememberAndPersistAlias(applicationContext, lidJid = ownLid, pnJid = own)
                 }
                 when (st) {
@@ -1801,6 +1807,9 @@ class WaRealtimeService : Service() {
             "MESSAGE_REACTION" -> handleReaction(json)
             "POLL_VOTE" -> handlePollVote(json)
             "POLL_OPTIONS" -> handlePollOptions(json)
+            "FAVORITE_STICKERS" -> com.wa.beastclient.data.media.StickerFavoritesStore
+                .getInstance(applicationContext)
+                .applySynced(com.wa.beastclient.data.media.parseSyncedFavoriteStickers(json))
             "USERNAMES_UPDATE" -> handleUsernamesUpdate(json)
             "MESSAGE_PIN_IN_CHAT" -> handleMessagePinInChat(json)
             "VIEW_ONCE_STRIPPED" -> handleViewOnceStripped(json)
@@ -3816,6 +3825,7 @@ class WaRealtimeService : Service() {
     private suspend fun handleNewslettersSyncBatch(json: JSONObject) {
         val arr = json.optJSONArray("channels") ?: return
         val entities = ArrayList<ChatEntity>(arr.length())
+        val postable = LinkedHashSet<String>()
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
             val jid = c.optString("jid")
@@ -3823,6 +3833,7 @@ class WaRealtimeService : Service() {
             val name = c.optString("name").ifBlank { jid.substringBefore("@") }
             val desc = c.optString("description")
             val isMuted = c.optBoolean("isMuted", false)
+            if (c.optBoolean("canPost", false)) postable.add(jid)
             val avatarPath = c.optString("avatarPath").ifBlank { null }
             if (name.isNotBlank() && name != jid.substringBefore("@")) {
                 pushnameCache[jid] = name
@@ -3842,6 +3853,8 @@ class WaRealtimeService : Service() {
         if (entities.isNotEmpty()) {
             dao.upsertSyncedNewsletters(entities)
         }
+        // The batch is the full list of channels you follow, so it replaces what was known.
+        rememberChannelsYouPostIn(applicationContext, postable)
     }
 
     /** Writes a pin record to the chat row (and its alias), if the chat exists yet. */
@@ -4311,7 +4324,8 @@ class WaRealtimeService : Service() {
             interactiveJson = json.optJSONObject("interactive")?.toString().orEmpty(),
             isForwarded = json.optBoolean("isForwarded", false),
             forwardingScore = json.optInt("forwardingScore", 0).coerceAtLeast(0),
-            albumParentId = json.optString("albumParentId").trim()
+            albumParentId = json.optString("albumParentId").trim(),
+            isBroadcast = json.optBoolean("isBroadcast", false)
         ).withLinkPreview(
             applicationContext,
             LinkPreviewStore.fromBridgeJson(json.optJSONObject("linkPreview"))
@@ -4667,6 +4681,8 @@ class WaRealtimeService : Service() {
             StickerFavoritesStore.getInstance(appCtx).reloadForActiveAccount()
             com.wa.beastclient.domain.scheduling.ScheduledMessageManager.reloadForActiveAccount(appCtx)
             resetAliasesForAccountSwitch(appCtx)
+            // The next channel sync fills this in again for the new account.
+            rememberChannelsYouPostIn(appCtx, emptySet())
             reloadGroupLocks(appCtx)
         }
 
@@ -5071,9 +5087,85 @@ class WaRealtimeService : Service() {
             return if (user == "13135550002") META_AI_BOT_JID else rawJid
         }
         private const val ALIAS_PREFS_NAME = "wupp_jid_aliases"
+
+        private const val CHANNEL_PREFS_NAME = "wupp_channels"
+        private const val KEY_CHANNELS_YOU_POST_IN = "can_post"
+        private val _channelsYouPostIn = MutableStateFlow<Set<String>>(emptySet())
+        @Volatile
+        private var channelsYouPostInLoaded = false
+
+        /** Channels you own or admin, where Wupp shows a message box for text posts and polls. */
+        fun channelsYouPostIn(context: Context): StateFlow<Set<String>> {
+            if (!channelsYouPostInLoaded) {
+                channelsYouPostInLoaded = true
+                _channelsYouPostIn.value = context.applicationContext
+                    .getSharedPreferences(CHANNEL_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getStringSet(KEY_CHANNELS_YOU_POST_IN, emptySet())
+                    ?.toSet()
+                    .orEmpty()
+            }
+            return _channelsYouPostIn.asStateFlow()
+        }
+
+        internal fun rememberChannelsYouPostIn(context: Context, jids: Set<String>) {
+            channelsYouPostInLoaded = true
+            _channelsYouPostIn.value = jids
+            context.applicationContext.getSharedPreferences(CHANNEL_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_CHANNELS_YOU_POST_IN, jids)
+                .apply()
+        }
         internal val persistedLidToPn = ConcurrentHashMap<String, String>()
         private val _lidToPnFlow = MutableStateFlow<Map<String, String>>(emptyMap())
         val lidToPnFlow: StateFlow<Map<String, String>> = _lidToPnFlow.asStateFlow()
+
+        /** Your own number and LID, so a link between someone else and you is never kept. */
+        @Volatile
+        private var selfPnForAliases = ""
+        @Volatile
+        private var selfLidForAliases = ""
+
+        /**
+         * True when a LID/number pair mixes you with someone else: their LID with your number, or
+         * your LID with their number. Keeping one files that person's chat under "You" and copies
+         * their name onto you. It happened to people who hide their number behind a username.
+         */
+        internal fun isMixedSelfAlias(lidJid: String, pnJid: String, ownPn: String, ownLid: String): Boolean {
+            val lidIsOwn = ownLid.isNotBlank() && lidJid == ownLid
+            val pnIsOwn = ownPn.isNotBlank() && pnJid == ownPn
+            return lidIsOwn != pnIsOwn
+        }
+
+        /** [isMixedSelfAlias] for two JIDs in either order. Anything that isn't a LID/number pair is fine. */
+        internal fun isMixedSelfPair(a: String, b: String): Boolean = when {
+            a.endsWith("@lid") && b.endsWith("@s.whatsapp.net") ->
+                isMixedSelfAlias(a, b, selfPnForAliases, selfLidForAliases)
+            a.endsWith("@s.whatsapp.net") && b.endsWith("@lid") ->
+                isMixedSelfAlias(b, a, selfPnForAliases, selfLidForAliases)
+            else -> false
+        }
+
+        /** Saved LIDs that point at your number (other than your own LID): links to drop. */
+        internal fun mixedSelfAliasLids(aliases: Map<String, String>, ownPn: String, ownLid: String): List<String> =
+            aliases.filter { (lid, pn) -> isMixedSelfAlias(lid, pn, ownPn, ownLid) }.keys.toList()
+
+        /** Learns who you are, then forgets any saved link between someone else and you. */
+        internal fun noteSelfIdentityAndDropMixedAliases(context: Context, ownPn: String, ownLid: String) {
+            selfPnForAliases = ownPn
+            selfLidForAliases = ownLid
+            loadPersistedAliases(context)
+            val bad = mixedSelfAliasLids(HashMap(persistedLidToPn), ownPn, ownLid)
+            if (bad.isEmpty()) return
+            val editor = AccountManager.getScopedPreferences(context, ALIAS_PREFS_NAME).edit()
+            for (lid in bad) {
+                persistedLidToPn.remove(lid)
+                instance?.chatAliasToCanonical?.remove(lid)
+                editor.remove(lid)
+            }
+            editor.apply()
+            ParticipantDisplayResolver.invalidateIdIndexes()
+            Log.i(TAG, "Dropped ${bad.size} saved link(s) that tied someone else to your own number")
+        }
         @Volatile
         private var aliasesLoaded = false
 
@@ -5222,6 +5314,7 @@ class WaRealtimeService : Service() {
                 val cleanLid = lidJid.trim()
                 val cleanPn = pnJid.trim()
                 if (!cleanLid.endsWith("@lid") || !cleanPn.endsWith("@s.whatsapp.net")) continue
+                if (isMixedSelfAlias(cleanLid, cleanPn, selfPnForAliases, selfLidForAliases)) continue
                 val existing = persistedLidToPn.put(cleanLid, cleanPn)
                 if (existing != null && existing != cleanPn) ParticipantDisplayResolver.invalidateIdIndexes()
                 instance?.chatAliasToCanonical?.set(cleanLid, cleanPn)
@@ -5247,6 +5340,8 @@ class WaRealtimeService : Service() {
                 ParticipantDisplayResolver.invalidateIdIndexes()
                 aliasesLoaded = false
                 publishLidToPn()
+                selfPnForAliases = ""
+                selfLidForAliases = ""
             }
             loadPersistedAliases(context)
         }
@@ -5321,6 +5416,11 @@ class WaRealtimeService : Service() {
             }
             return out
         }
+
+        /** The Meta AI address Wupp routes Meta AI messages to, once it has learned it. */
+        fun savedActiveMetaAiJid(context: Context): String? =
+            AccountManager.getScopedPreferences(context, ALIAS_PREFS_NAME)
+                .getString(MetaAiJids.PREFS_KEY_ACTIVE, null)?.takeIf { it.isNotBlank() }
 
         internal suspend fun resolveCanonicalOutboundChatJid(
             context: Context,

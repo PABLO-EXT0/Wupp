@@ -168,4 +168,32 @@ class DatabaseSchemaMigrationTest {
             executedSql
         )
     }
+
+    @Test
+    fun migration18To19AddsBroadcastColumnWithDefault() {
+        val executedSql = mutableListOf<String>()
+        val db = Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java)
+        ) { _, method, args ->
+            if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
+                executedSql.add(args[0] as String)
+            }
+            when (method.returnType) {
+                Boolean::class.javaPrimitiveType -> false
+                Int::class.javaPrimitiveType -> 0
+                Long::class.javaPrimitiveType -> 0L
+                else -> null
+            }
+        } as SupportSQLiteDatabase
+
+        WaUiDatabase.MIGRATION_18_19.migrate(db)
+
+        assertEquals(18, WaUiDatabase.MIGRATION_18_19.startVersion)
+        assertEquals(19, WaUiDatabase.MIGRATION_18_19.endVersion)
+        assertEquals(
+            listOf("ALTER TABLE messages ADD COLUMN is_broadcast INTEGER NOT NULL DEFAULT 0"),
+            executedSql
+        )
+    }
 }

@@ -611,6 +611,34 @@ fun AppLockConfigDialog(
                             )
                         )
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.applock_notif_content_title),
+                                color = colors.textPrimary,
+                                fontSize = WuppTextSize.Body,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = stringResource(R.string.applock_notif_content_subtitle),
+                                color = colors.textSecondary,
+                                fontSize = WuppTextSize.Label
+                            )
+                        }
+                        Switch(
+                            checked = config.showNotificationContentWhileLocked,
+                            onCheckedChange = { AppLockManager.setShowNotificationContentWhileLocked(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = colors.accentGreen
+                            )
+                        )
+                    }
                 }
 
                 Row(

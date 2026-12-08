@@ -1106,6 +1106,28 @@ pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendStat
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeDownloadSyncedFavoriteSticker<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    sticker_id: JString<'a>,
+) -> jstring {
+    let id = jstr(&mut env, &sticker_id);
+    let Some(rt) = get_rt(&mut env) else {
+        return std::ptr::null_mut();
+    };
+    match rt
+        .rt
+        .block_on(crate::sticker_sync::download_synced_favorite(&rt, &id))
+    {
+        Ok(path) => new_jstr(&mut env, &path),
+        Err(e) => {
+            throw_rt(&mut env, &e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_wa_bridge_whatsbridge_Whatsbridge_nativeSendStatusReaction<'a>(
     mut env: JNIEnv<'a>,
     _cls: JClass<'a>,

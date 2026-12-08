@@ -198,5 +198,6 @@ internal fun shouldSendReadReceiptOnNotificationAction(
 ): Boolean = sendReadReceipts && !offlineMode
 
 internal suspend fun isPrivateMessageNotification(dao: WaDao, chatJid: String): Boolean =
-    AppLockManager.isLocked.value ||
+    // While Wupp is locked, alerts hide names and text unless the user chose to see them.
+    (AppLockManager.isLocked.value && !AppLockManager.config.value.showNotificationContentWhileLocked) ||
         AppLockManager.shouldSuppressAlertsForChat(dao.getChat(chatJid)?.isLocked == true)

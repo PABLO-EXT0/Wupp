@@ -95,6 +95,7 @@
     <string name="chat_sticker_empty_title">No stickers yet</string>
     <string name="chat_sticker_empty_desc">Stickers received or sent in WhatsApp chats will appear here automatically.</string>
     <string name="chat_sticker_favorites_title">Favorites</string>
+    <string name="chat_sticker_favorites_empty">No favorite stickers yet. Long-press a sticker to add it. Stickers you star on your phone show up here too.</string>
     <string name="chat_sticker_recent_title">Recent</string>
     <string name="chat_sticker_create_title">Create sticker</string>
     <string name="chat_sticker_empty_favorites">No favorite stickers yet.\nLong-press any sticker to add to favorites.</string>
@@ -202,7 +203,8 @@
     <string name="settings_look_classic_ui_title">Classic Flat Style</string>
     <string name="settings_look_classic_ui_subtitle">Swap the floating glass pills on top bars, bottom navigation, and the chat box for flat, solid bars</string>
     <string name="settings_look_smooth_mode_title">Smooth mode</string>
-    <string name="settings_look_smooth_mode_subtitle">Turns off the live glass blur so scrolling stays smooth. Wupp turns this on by itself on lower-end phones.</string>
+    <string name="settings_look_smooth_mode_subtitle">Turns off the live glass blur so scrolling stays smooth. Wupp turns this on by itself on lower-end phones, or when scrolling stays slow.</string>
+    <string name="smooth_mode_auto_enabled">Scrolling was slow, so Wupp turned on Smooth mode. You can turn it off in Settings.</string>
     <string name="settings_look_compact_rows_title">Compact Chat List</string>
     <string name="settings_look_compact_rows_subtitle">Tighter vertical spacing to fit more chats on screen</string>
     <string name="settings_look_seconds_title">Show Seconds in Timestamps</string>
@@ -490,6 +492,8 @@
     <string name="ui_telegram_community_join_telegram">Join Telegram</string>
     <string name="ui_telegram_community_not_now">Not now</string>
     <string name="ui_theme_picker_material_you_dynamic_colors">Material You Dynamic Colors</string>
+    <string name="theme_follow_phone_title">Follow phone theme</string>
+    <string name="theme_follow_phone_subtitle">Light or dark, the same as your phone</string>
     <string name="ui_theme_picker_pure_black_oled_mode">Pure Black OLED Mode</string>
     <string name="ui_theme_picker_true_000000_black_surfaces_chrome">True #000000 black surfaces &amp; chrome</string>
     <string name="ui_theme_picker_outgoing_bubble_tint">Outgoing Bubble Tint</string>
@@ -622,6 +626,12 @@
     <string name="ui_home_real_time_sync_stays_100" formatted="false">• Real-time sync stays 100% active\n• Chat message alerts &amp; sounds keep working</string>
     <string name="ui_home_open_setting">Open Setting</string>
     <string name="ui_home_select_contact">Select contact</string>
+    <plurals name="select_contact_count">
+        <item quantity="one">%1$d contact</item>
+        <item quantity="other">%1$d contacts</item>
+    </plurals>
+    <string name="select_contact_section_whatsapp">Contacts on WhatsApp</string>
+    <string name="select_contact_more_options">More options</string>
     <string name="ui_home_new_contact">New contact</string>
     <string name="ui_home_link_companion_device">Link Companion Device</string>
     <string name="ui_home_enter_your_full_phone_number">Enter your full phone number with country code (digits only, e.g. 15551234567) to request an 8-character Wupp companion link code:</string>
@@ -1338,6 +1348,8 @@
     <string name="home_open_a_pre_filled_bug_report">Open a pre-filled bug report on GitHub</string>
     <string name="home_report_a_bug_issue">Report a Bug / Issue</string>
     <string name="home_tester_channel_fetches_github_pre_releases">Tester channel — fetches GitHub pre-releases before public rollout.</string>
+    <string name="settings_update_popup_title">Update popup</string>
+    <string name="settings_update_popup_subtitle">Show a popup when a new version is out. When off, new versions only show here.</string>
     <string name="home_receive_pre_release_updates">Receive Pre-release Updates</string>
     <string name="home_check_for_updates">Check for Updates</string>
     <string name="home_updates_amp_github_support">Updates &amp; GitHub Support</string>
@@ -2280,6 +2292,7 @@
     <string name="call_group_participant">Participant</string>
     <string name="chat_forwarded">Forwarded</string>
     <string name="chat_forwarded_many_times">Forwarded many times</string>
+    <string name="chat_broadcast_message">Broadcast</string>
     <string name="forward_many_times_one_chat">Forwarded many times, so it can go to one chat at a time.</string>
     <string name="home_hide_forwarded_flag">Hide Forwarded Flag</string>
     <string name="home_hide_forwarded_flag_info">When on, messages you forward from Wupp are sent as new messages, so the people who get them don\'t see \"Forwarded\". When off, they show \"Forwarded\", like WhatsApp.</string>
@@ -2298,7 +2311,7 @@
     <string name="notification_action_muted">Chat muted</string>
     <string name="notification_action_mute_failed">Couldn’t mute this chat</string>
     <string name="settings_look_meta_ai_button_title">Meta AI button</string>
-    <string name="settings_look_meta_ai_button_subtitle">Shows a small Meta AI button above New chat. It appears once you have a Meta AI chat in Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">Opens your Meta AI chat from the Chats screen, like WhatsApp. Pick where the button sits, or turn it off.</string>
     <string name="chat_lists_mute_all">Mute all chats in this list</string>
     <string name="chat_lists_unmute_all">Unmute all chats in this list</string>
     <string name="home_meta_ai_button" translatable="false">Meta AI</string>
@@ -2333,4 +2346,10 @@
     <string name="view_once_marked_seen_toast">Marked view-once media as seen</string>
     <string name="message_waiting_for_connection">Waiting for connection…</string>
     <string name="forwarding_progress_toast">Forwarding to %1$d/%2$d chats…</string>
+    <string name="settings_meta_ai_place_fab">Above New chat</string>
+    <string name="settings_meta_ai_place_top">In the top bar</string>
+    <string name="settings_meta_ai_place_off">Off</string>
+    <string name="applock_notif_content_title">Show messages in notifications while locked</string>
+    <string name="applock_notif_content_subtitle">Names and message text appear in alerts even when Wupp is locked. Locked chats stay hidden.</string>
+    <string name="share_nothing_readable">Wupp couldn\'t read what was shared. Try sharing it again.</string>
 </resources>

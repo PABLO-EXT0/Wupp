@@ -1,86 +1,91 @@
 package com.wa.beastclient.core.calling
 
+import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.telecom.Connection
 import android.telecom.DisconnectCause
+import android.telecom.PhoneAccount
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
+import android.telecom.VideoProfile
 import android.util.Log
-import androidx.core.telecom.CallAttributesCompat
-import androidx.core.telecom.CallControlResult
-import androidx.core.telecom.CallControlScope
-import androidx.core.telecom.CallEndpointCompat
-import androidx.core.telecom.CallsManager
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 /**
- * Bridges Wupp's VoIP call lifecycle with AndroidX Core-Telecom (`CallsManager`) so calls register
- * cleanly as self-managed VoIP calls, route audio through `CallEndpointCompat` (earpiece, speaker,
- * Bluetooth, wired headset), and respond to remote surfaces (headsets, Wear OS, Android Auto).
+ * Registers Wupp's calls with Android's call system through Wupp's own [WuppConnectionService],
+ * the way WhatsApp does. Android then treats them like phone calls:
+ * - headsets, watches and cars can answer and hang up,
+ * - other apps pause their sound, and a phone call can put Wupp's call on hold,
+ * - pressing volume or power while a call rings silences it ([onSilenceRequested]), on the lock
+ *   screen, in other apps and in Wupp,
+ * - audio goes to the earpiece, speaker, Bluetooth or a wired headset.
  *
- * All Telecom calls are guarded with `runCatching` so unsupported OEM devices fall back gracefully
- * to [CallAudioController]'s direct `AudioManager` routing.
+ * Every Telecom step is guarded: on a phone that refuses, Wupp still rings and talks, and
+ * [CallAudioController] routes audio itself.
  */
 class TelecomCallCoordinator(
     context: Context,
-    private val scope: CoroutineScope,
     private val onRemoteAnswer: (videoCall: Boolean) -> Unit,
     private val onRemoteDisconnect: () -> Unit,
     private val onEndpointsChanged: (available: Set<CallAudioRoute>, active: CallAudioRoute) -> Unit,
-    private val onSessionActiveChanged: (active: Boolean) -> Unit
+    private val onSessionActiveChanged: (active: Boolean) -> Unit,
+    private val onSilenceRequested: () -> Unit
 ) {
     private val appContext = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
     private val sessionSeq = AtomicLong(0L)
 
-    @Volatile
-    private var callsManager: CallsManager? = null
+    /** One call Wupp asked Android for. Android creates its connection a moment later. */
+    internal class PendingCall(
+        val id: Long,
+        val displayName: String,
+        val address: Uri,
+        val incoming: Boolean,
+        val isVideo: Boolean
+    ) {
+        /** Answered in Wupp before Android made the connection: video or not. */
+        @Volatile var queuedAnswerVideo: Boolean? = null
+        @Volatile var queuedActive: Boolean = false
+        @Volatile var ended: Boolean = false
+    }
 
     @Volatile
-    private var registered: Boolean = false
+    private var registered = false
 
     @Volatile
-    private var activeSessionId: Long = 0L
+    private var activeCall: PendingCall? = null
 
     @Volatile
-    private var activeControlScope: CallControlScope? = null
+    private var connection: WuppConnection? = null
 
-    @Volatile
-    private var disconnectSignal: CompletableDeferred<Int>? = null
+    init {
+        instance = this
+    }
 
-    @Volatile
-    private var locallyDisconnecting: Boolean = false
-
-    @Volatile
-    private var pendingAnswerCallType: Int? = null
-
-    @Volatile
-    private var pendingSetActive: Boolean = false
-
-    @Volatile
-    private var pendingDisconnectCause: Int? = null
-
-    @Volatile
-    private var latestEndpoints: List<CallEndpointCompat> = emptyList()
-
-    @Volatile
-    private var latestCurrentEndpoint: CallEndpointCompat? = null
-
-    private var sessionJob: Job? = null
+    private fun telecom(): TelecomManager? = appContext.getSystemService(TelecomManager::class.java)
 
     @Synchronized
     fun registerApp(): Boolean {
-        if (registered && callsManager != null) return true
+        if (registered) return true
         return runCatching {
-            val manager = callsManager ?: CallsManager(appContext).also { callsManager = it }
-            val capabilities =
-                CallsManager.CAPABILITY_BASELINE or CallsManager.CAPABILITY_SUPPORTS_VIDEO_CALLING
-            manager.registerAppWithTelecom(capabilities)
+            val tm = telecom() ?: return false
+            val account = PhoneAccount.builder(phoneAccountHandle(appContext), ACCOUNT_LABEL)
+                .setCapabilities(
+                    PhoneAccount.CAPABILITY_SELF_MANAGED or
+                        PhoneAccount.CAPABILITY_VIDEO_CALLING or
+                        PhoneAccount.CAPABILITY_SUPPORTS_VIDEO_CALLING
+                )
+                .setSupportedUriSchemes(listOf(PhoneAccount.SCHEME_TEL, PhoneAccount.SCHEME_SIP))
+                .build()
+            tm.registerPhoneAccount(account)
             registered = true
             true
         }.onFailure { err ->
-            Log.w(TAG, "Core-Telecom registration unavailable on this device: ${err.message}")
+            Log.w(TAG, "Telecom registration unavailable on this device: ${err.message}")
             registered = false
         }.getOrDefault(false)
     }
@@ -94,214 +99,222 @@ class TelecomCallCoordinator(
     ) {
         disconnect(DisconnectCause.LOCAL)
         if (!registerApp()) return
-        val manager = callsManager ?: return
-
-        val mySessionId = sessionSeq.incrementAndGet()
-        val signal = CompletableDeferred<Int>()
-        activeSessionId = mySessionId
-        disconnectSignal = signal
-        locallyDisconnecting = false
-        pendingAnswerCallType = null
-        pendingSetActive = false
-        pendingDisconnectCause = null
-        latestEndpoints = emptyList()
-        latestCurrentEndpoint = null
-
-        val callAttributes = CallAttributesCompat(
-            displayName = displayName.ifBlank { "Wupp Call" },
+        val tm = telecom() ?: return
+        val handle = phoneAccountHandle(appContext)
+        val call = PendingCall(
+            id = sessionSeq.incrementAndGet(),
+            displayName = displayName.ifBlank { ACCOUNT_LABEL },
             address = Uri.parse(buildTelecomAddressString(phoneDigits, peerJid)),
-            direction = if (direction == CallDirection.OUTGOING) {
-                CallAttributesCompat.DIRECTION_OUTGOING
-            } else {
-                CallAttributesCompat.DIRECTION_INCOMING
-            },
-            callType = if (isVideo) {
-                CallAttributesCompat.CALL_TYPE_VIDEO_CALL
-            } else {
-                CallAttributesCompat.CALL_TYPE_AUDIO_CALL
-            },
-            callCapabilities = CallAttributesCompat.SUPPORTS_SET_INACTIVE
+            incoming = direction == CallDirection.INCOMING,
+            isVideo = isVideo
         )
-
-        sessionJob = scope.launch {
-            runCatching {
-                manager.addCall(
-                    callAttributes = callAttributes,
-                    onAnswer = { callType ->
-                        if (activeSessionId == mySessionId) {
-                            onRemoteAnswer(callType == CallAttributesCompat.CALL_TYPE_VIDEO_CALL)
-                        }
-                    },
-                    onDisconnect = { _ ->
-                        if (activeSessionId == mySessionId && !locallyDisconnecting) {
-                            onRemoteDisconnect()
-                        }
-                        signal.complete(DisconnectCause.REMOTE)
-                    },
-                    onSetActive = {
-                        // Wupp does not hold/resume calls separately; acknowledge cleanly.
-                    },
-                    onSetInactive = {
-                        // Acknowledge cleanly within Telecom's 5-second transaction window.
-                    }
-                ) {
-                    if (activeSessionId != mySessionId) {
-                        launch { runCatching { disconnect(DisconnectCause(DisconnectCause.LOCAL)) } }
-                        return@addCall
-                    }
-
-                    activeControlScope = this
-                    onSessionActiveChanged(true)
-
-                    val availJob = launch {
-                        availableEndpoints.collect { endpoints ->
-                            if (activeSessionId == mySessionId) {
-                                latestEndpoints = endpoints
-                                publishEndpoints()
-                            }
-                        }
-                    }
-                    val currentJob = launch {
-                        currentCallEndpoint.collect { endpoint ->
-                            if (activeSessionId == mySessionId) {
-                                latestCurrentEndpoint = endpoint
-                                publishEndpoints()
-                            }
-                        }
-                    }
-
-                    launch {
-                        val queuedDisconnect = pendingDisconnectCause
-                        if (queuedDisconnect != null) {
-                            signal.complete(queuedDisconnect)
-                        } else {
-                            pendingAnswerCallType?.let { callType ->
-                                pendingAnswerCallType = null
-                                runCatching { answer(callType) }
-                            }
-                            if (pendingSetActive) {
-                                pendingSetActive = false
-                                runCatching { setActive() }
-                            }
-                        }
-
-                        val causeCode = try {
-                            signal.await()
-                        } finally {
-                            availJob.cancel()
-                            currentJob.cancel()
-                        }
-
-                        runCatching { disconnect(DisconnectCause(causeCode)) }
-                    }
+        track(call)
+        val videoState = if (isVideo) VideoProfile.STATE_BIDIRECTIONAL else VideoProfile.STATE_AUDIO_ONLY
+        val ids = Bundle().apply { putLong(EXTRA_SESSION_ID, call.id) }
+        runCatching {
+            if (call.incoming) {
+                if (!tm.isIncomingCallPermitted(handle)) {
+                    Log.w(TAG, "Telecom won't take an incoming call now; Wupp rings on its own")
+                    dropPending(call)
+                    return
                 }
-            }.onFailure { err ->
-                Log.w(TAG, "Core-Telecom addCall fallback: ${err.message}")
+                tm.addNewIncomingCall(handle, Bundle(ids).apply {
+                    putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, call.address)
+                    putInt(TelecomManager.EXTRA_INCOMING_VIDEO_STATE, videoState)
+                    putBundle(TelecomManager.EXTRA_INCOMING_CALL_EXTRAS, ids)
+                })
+            } else {
+                if (!tm.isOutgoingCallPermitted(handle)) {
+                    Log.w(TAG, "Telecom won't take an outgoing call now; Wupp calls on its own")
+                    dropPending(call)
+                    return
+                }
+                tm.placeCall(call.address, Bundle().apply {
+                    putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                    putInt(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, videoState)
+                    putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, ids)
+                })
             }
-
-            if (activeSessionId == mySessionId) {
-                activeControlScope = null
-                disconnectSignal = null
-                latestEndpoints = emptyList()
-                latestCurrentEndpoint = null
-                onSessionActiveChanged(false)
-            }
+        }.onFailure { err ->
+            Log.w(TAG, "Telecom call setup failed; Wupp carries on without it: ${err.message}")
+            dropPending(call)
         }
     }
 
     fun markAnswered(isVideo: Boolean) {
-        val callType = if (isVideo) {
-            CallAttributesCompat.CALL_TYPE_VIDEO_CALL
-        } else {
-            CallAttributesCompat.CALL_TYPE_AUDIO_CALL
-        }
-        val control = activeControlScope
-        if (control == null) {
-            pendingAnswerCallType = callType
+        val call = activeCall ?: return
+        val conn = connection
+        if (conn == null) {
+            call.queuedAnswerVideo = isVideo
             return
         }
-        scope.launch {
-            runCatching {
-                val res = control.answer(callType)
-                if (res is CallControlResult.Error) {
-                    Log.w(TAG, "Core-Telecom answer() returned error: ${res.errorCode}")
-                }
-            }
-        }
+        main.post { conn.answerLocally(isVideo) }
     }
 
     fun markActive() {
-        val control = activeControlScope
-        if (control == null) {
-            pendingSetActive = true
+        val call = activeCall ?: return
+        val conn = connection
+        if (conn == null) {
+            call.queuedActive = true
             return
         }
-        scope.launch {
-            runCatching {
-                val res = control.setActive()
-                if (res is CallControlResult.Error) {
-                    Log.w(TAG, "Core-Telecom setActive() returned error: ${res.errorCode}")
-                }
-            }
-        }
+        main.post { conn.markActive() }
     }
 
     /**
-     * Requests a Telecom audio endpoint switch matching [route].
-     * Returns `true` if a Telecom session + matching endpoint existed and the switch was dispatched,
-     * or `false` if the caller should fall back to [CallAudioController.setAudioRoute].
+     * Asks Android to move the call's audio to [route]. Returns `false` when there is no Telecom
+     * call or Android doesn't offer that route; the caller then routes it with AudioManager.
      */
     fun requestAudioRoute(route: CallAudioRoute): Boolean {
-        val control = activeControlScope ?: return false
-        val targetType = mapRouteToTelecomEndpointType(route)
-        val targetEndpoint = latestEndpoints.firstOrNull { it.type == targetType } ?: return false
-        scope.launch {
-            runCatching {
-                val res = control.requestEndpointChange(targetEndpoint)
-                if (res is CallControlResult.Error) {
-                    Log.w(TAG, "Core-Telecom requestEndpointChange($route) error: ${res.errorCode}")
-                }
-            }
-        }
+        val conn = connection ?: return false
+        if (route !in conn.availableRoutes) return false
+        main.post { conn.requestRoute(route) }
         return true
     }
 
     fun disconnect(causeCode: Int) {
-        locallyDisconnecting = true
-        pendingDisconnectCause = causeCode
-        disconnectSignal?.complete(causeCode)
+        val call = activeCall
+        val conn = connection
+        call?.ended = true
+        activeCall = null
+        connection = null
+        if (conn != null) {
+            main.post { conn.finish(DisconnectCause(causeCode)) }
+            onSessionActiveChanged(false)
+        }
     }
 
-    private fun publishEndpoints() {
-        val available = latestEndpoints
-            .mapNotNull { mapTelecomEndpointTypeToRoute(it.type) }
-            .toMutableSet()
-        val active = latestCurrentEndpoint
-            ?.let { mapTelecomEndpointTypeToRoute(it.type) }
-            ?: available.firstOrNull()
-            ?: CallAudioRoute.EARPIECE
-        available.add(active)
-        onEndpointsChanged(available, active)
+    // ---- Called by WuppConnectionService and WuppConnection (main thread) ----
+
+    /**
+     * Builds the connection Android asked for, or null when that call is already over or isn't
+     * Wupp's current one. [requestedId] is the id sent with the call; some phones drop it, so
+     * without one the current call is used.
+     */
+    internal fun createConnection(requestedId: Long): Connection? {
+        val call = activeCall ?: return null
+        if (call.ended || connection != null) return null
+        if (requestedId > 0L && requestedId != call.id) return null
+        val conn = WuppConnection(this, call.id)
+        conn.connectionProperties = Connection.PROPERTY_SELF_MANAGED
+        val videoCaps = if (call.isVideo) {
+            Connection.CAPABILITY_SUPPORTS_VT_LOCAL_BIDIRECTIONAL or
+                Connection.CAPABILITY_SUPPORTS_VT_REMOTE_BIDIRECTIONAL
+        } else {
+            0
+        }
+        conn.connectionCapabilities = Connection.CAPABILITY_MUTE or
+            Connection.CAPABILITY_HOLD or
+            Connection.CAPABILITY_SUPPORT_HOLD or
+            videoCaps
+        conn.setAudioModeIsVoip(true)
+        conn.setAddress(call.address, TelecomManager.PRESENTATION_ALLOWED)
+        conn.setCallerDisplayName(call.displayName, TelecomManager.PRESENTATION_ALLOWED)
+        conn.videoState = if (call.isVideo) VideoProfile.STATE_BIDIRECTIONAL else VideoProfile.STATE_AUDIO_ONLY
+        if (call.incoming) conn.setRinging() else conn.setDialing()
+        connection = conn
+        onSessionActiveChanged(true)
+        // Anything Wupp did before Android was ready, done once the connection is handed over.
+        main.post {
+            if (connection !== conn) return@post
+            call.queuedAnswerVideo?.let { conn.answerLocally(it) }
+            if (call.queuedActive) conn.markActive()
+        }
+        return conn
+    }
+
+    internal fun onConnectionFailed(requestedId: Long) {
+        val call = activeCall ?: return
+        if (requestedId > 0L && requestedId != call.id) return
+        Log.w(TAG, "Telecom couldn't create the call; Wupp carries on without it")
+        dropPending(call)
+    }
+
+    internal fun onConnectionAnswered(sessionId: Long, videoCall: Boolean) {
+        if (isCurrent(sessionId)) onRemoteAnswer(videoCall)
+    }
+
+    /** Hung up or rejected outside Wupp's screen: a headset, a watch, a car, or the system. */
+    internal fun onConnectionEnded(sessionId: Long, conn: WuppConnection, causeCode: Int) {
+        val wasCurrent = isCurrent(sessionId) && connection === conn
+        conn.finish(DisconnectCause(causeCode))
+        if (!wasCurrent) return
+        activeCall?.ended = true
+        activeCall = null
+        connection = null
+        onSessionActiveChanged(false)
+        onRemoteDisconnect()
+    }
+
+    /** Volume or power pressed while the call rings. */
+    internal fun onConnectionSilence(sessionId: Long) {
+        if (isCurrent(sessionId)) onSilenceRequested()
+    }
+
+    internal fun onConnectionRoutes(sessionId: Long, available: Set<CallAudioRoute>, active: CallAudioRoute?) {
+        if (!isCurrent(sessionId)) return
+        val routes = available.toMutableSet()
+        val current = active ?: routes.firstOrNull() ?: CallAudioRoute.EARPIECE
+        routes.add(current)
+        onEndpointsChanged(routes, current)
+    }
+
+    /** Makes [call] the one Android's connection belongs to. Tests use it without Telecom. */
+    internal fun track(call: PendingCall) {
+        activeCall = call
+    }
+
+    private fun isCurrent(sessionId: Long): Boolean = activeCall?.id == sessionId
+
+    private fun dropPending(call: PendingCall) {
+        if (activeCall === call) {
+            call.ended = true
+            activeCall = null
+        }
     }
 
     companion object {
         private const val TAG = "TelecomCallCoordinator"
+        private const val ACCOUNT_ID = "wupp_voip"
+
+        /** App name Android shows for Wupp's calls. A brand name, so not translated. */
+        private const val ACCOUNT_LABEL = "Wupp"
+        internal const val EXTRA_SESSION_ID = "com.wa.beastclient.call.SESSION_ID"
+
+        @Volatile
+        internal var instance: TelecomCallCoordinator? = null
+            private set
+
+        internal fun phoneAccountHandle(context: Context) = PhoneAccountHandle(
+            ComponentName(context, WuppConnectionService::class.java),
+            ACCOUNT_ID
+        )
     }
 }
 
+/** Android's call audio endpoint types (`android.telecom.CallEndpoint.TYPE_*`). */
+internal object TelecomEndpointType {
+    const val UNKNOWN = -1
+    const val EARPIECE = 1
+    const val BLUETOOTH = 2
+    const val WIRED_HEADSET = 3
+    const val SPEAKER = 4
+    const val STREAMING = 5
+}
+
 internal fun mapTelecomEndpointTypeToRoute(endpointType: Int): CallAudioRoute? = when (endpointType) {
-    CallEndpointCompat.TYPE_EARPIECE -> CallAudioRoute.EARPIECE
-    CallEndpointCompat.TYPE_SPEAKER -> CallAudioRoute.SPEAKER
-    CallEndpointCompat.TYPE_BLUETOOTH -> CallAudioRoute.BLUETOOTH
-    CallEndpointCompat.TYPE_WIRED_HEADSET -> CallAudioRoute.WIRED_HEADSET
+    TelecomEndpointType.EARPIECE -> CallAudioRoute.EARPIECE
+    TelecomEndpointType.SPEAKER -> CallAudioRoute.SPEAKER
+    TelecomEndpointType.BLUETOOTH -> CallAudioRoute.BLUETOOTH
+    TelecomEndpointType.WIRED_HEADSET -> CallAudioRoute.WIRED_HEADSET
     else -> null
 }
 
 internal fun mapRouteToTelecomEndpointType(route: CallAudioRoute): Int = when (route) {
-    CallAudioRoute.EARPIECE -> CallEndpointCompat.TYPE_EARPIECE
-    CallAudioRoute.SPEAKER -> CallEndpointCompat.TYPE_SPEAKER
-    CallAudioRoute.BLUETOOTH -> CallEndpointCompat.TYPE_BLUETOOTH
-    CallAudioRoute.WIRED_HEADSET -> CallEndpointCompat.TYPE_WIRED_HEADSET
+    CallAudioRoute.EARPIECE -> TelecomEndpointType.EARPIECE
+    CallAudioRoute.SPEAKER -> TelecomEndpointType.SPEAKER
+    CallAudioRoute.BLUETOOTH -> TelecomEndpointType.BLUETOOTH
+    CallAudioRoute.WIRED_HEADSET -> TelecomEndpointType.WIRED_HEADSET
 }
 
 internal fun buildTelecomAddressString(phoneDigits: String, peerJid: String): String {

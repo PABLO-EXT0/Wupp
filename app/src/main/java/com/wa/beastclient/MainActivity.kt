@@ -187,49 +187,13 @@ open class MainActivity : FragmentActivity() {
     }
 
     private fun handleIncomingShareIntent(targetIntent: Intent?) {
-        if (targetIntent == null) return
-        val action = targetIntent.action ?: return
-        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
-
-        val mimeType = targetIntent.type
-        val text = targetIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        val streamUris = when (action) {
-            Intent.ACTION_SEND -> {
-                val uri = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    targetIntent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    targetIntent.getParcelableExtra(Intent.EXTRA_STREAM) as? android.net.Uri
-                }
-                listOfNotNull(uri)
-            }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val list = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    targetIntent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    targetIntent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-                }
-                list.orEmpty()
-            }
-            else -> emptyList()
+        val share = com.wa.beastclient.core.links.readIncomingShare(targetIntent, ownPackage = packageName) ?: return
+        if (share.isEmpty) {
+            // Say so instead of opening Wupp as if nothing was shared.
+            android.widget.Toast.makeText(this, appString(R.string.share_nothing_readable), android.widget.Toast.LENGTH_LONG).show()
+            return
         }
-        val uris = if (streamUris.isNotEmpty()) {
-            streamUris
-        } else {
-            val clip = targetIntent.clipData
-            buildList {
-                if (clip != null) {
-                    for (i in 0 until clip.itemCount) {
-                        clip.getItemAt(i)?.uri?.let { add(it) }
-                    }
-                }
-            }
-        }
-
-        if (!text.isNullOrBlank() || uris.isNotEmpty()) {
-            pendingShareData.value = IncomingShareData(text = text, uris = uris, mimeType = mimeType)
-        }
+        pendingShareData.value = IncomingShareData(text = share.text, uris = share.uris, mimeType = share.mimeType)
     }
 
     override fun attachBaseContext(newBase: Context) {
@@ -247,6 +211,24 @@ open class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.wa.beastclient.core.perf.FrameJankMonitor.attach(this)
+        val perfContext = applicationContext
+        // Smooth mode on "auto" turns itself on when scrolling stays slow with the glass blur (#571).
+        com.wa.beastclient.core.perf.FrameJankMonitor.onSlowScrolling = {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (com.wa.beastclient.core.perf.DevicePerformance.rememberSlowPhone(perfContext)) {
+                    com.wa.beastclient.core.logging.AppLogManager.log(
+                        "INFO",
+                        "FrameJank",
+                        "Scrolling stayed slow with the glass blur on, so Smooth mode is now on"
+                    )
+                    android.widget.Toast.makeText(
+                        perfContext,
+                        perfContext.getString(R.string.smooth_mode_auto_enabled),
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
         enableEdgeToEdge()
         handleShortcutAndChatIntent(intent)
         handleIncomingShareIntent(intent)
@@ -478,8 +460,14 @@ open class MainActivity : FragmentActivity() {
                 }
             }
 
+            val smoothModeOn = com.wa.beastclient.core.perf.DevicePerformance.smoothModeActive(this, stealth.smoothMode)
+            androidx.compose.runtime.SideEffect {
+                com.wa.beastclient.core.perf.FrameJankMonitor.watchForSlowScrolling =
+                    com.wa.beastclient.core.perf.DevicePerformance.shouldWatchForSlowScrolling(stealth.smoothMode, smoothModeOn)
+            }
             WuppTheme(
                 themeMode = stealth.themeMode,
+                followSystemTheme = stealth.followSystemTheme,
                 accentColor = stealth.accentColor,
                 pureBlackOled = stealth.pureBlackOled,
                 dynamicColors = stealth.dynamicMaterialYou,
@@ -497,7 +485,7 @@ open class MainActivity : FragmentActivity() {
                     com.wa.beastclient.data.emoji.EmojiFontManager.activeFontPath(this, stealth.emojiStyle)
                 },
                 classicUi = stealth.classicFlatLook,
-                smoothMode = com.wa.beastclient.core.perf.DevicePerformance.smoothModeActive(this, stealth.smoothMode),
+                smoothMode = smoothModeOn,
                 iconPack = stealth.iconPack,
                 tickStyle = stealth.tickStyle,
                 bubbleStyle = stealth.bubbleStyle,
@@ -586,7 +574,8 @@ open class MainActivity : FragmentActivity() {
                             // Plain side slide, like a stock Android app (see WuppMotion).
                             transitionSpec = { WuppMotion.push(isRtlLayout, reducedMotionNav) },
                             popTransitionSpec = { WuppMotion.pop(isRtlLayout, reducedMotionNav) },
-                            predictivePopTransitionSpec = { WuppMotion.pop(isRtlLayout, reducedMotionNav) },
+                            // Follows the finger evenly, so a chat never looks gone before you let go (#573).
+                            predictivePopTransitionSpec = { WuppMotion.predictivePop(isRtlLayout, reducedMotionNav) },
                             entryProvider = entryProvider {
                                 entry<WuppRoute.Home> {
                                     androidx.compose.runtime.CompositionLocalProvider(

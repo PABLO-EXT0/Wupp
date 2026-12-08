@@ -72,4 +72,44 @@ class DevicePerformanceTest {
         assertTrue(DevicePerformance.resolveSmoothMode("on", Tier.HIGH))
         assertFalse(DevicePerformance.resolveSmoothMode("off", Tier.LOW))
     }
+
+    @Test
+    fun budgetChipsAreLowWhateverTheirRam() {
+        // Redmi 13 4G (#571): Helio G91 Ultra with 8 GB used to count as HIGH.
+        assertEquals(Tier.LOW, DevicePerformance.classify(36, false, 0, 7_600, 8, "Mediatek", "MT6769Z"))
+        assertEquals(Tier.LOW, DevicePerformance.classify(34, false, 0, 5_800, 8, "Spreadtrum", "T606"))
+        assertEquals(Tier.LOW, DevicePerformance.classify(34, false, 0, 7_600, 8, "QTI", "SM6225"))
+        // A declared performance class still wins over the chip list.
+        assertEquals(Tier.HIGH, DevicePerformance.classify(34, false, 33, 7_600, 8, "Mediatek", "MT6789"))
+        // Strong chips keep going by RAM.
+        assertEquals(Tier.HIGH, DevicePerformance.classify(34, false, 0, 7_600, 8, "QTI", "SM8550"))
+        assertEquals(Tier.HIGH, DevicePerformance.classify(34, false, 0, 7_600, 8, "Mediatek", "MT6983"))
+    }
+
+    @Test
+    fun budgetChipFamilies() {
+        assertTrue(DevicePerformance.isBudgetChip("Mediatek", "MT6789"))
+        assertTrue(DevicePerformance.isBudgetChip("Mediatek", "MT6833V"))
+        assertTrue(DevicePerformance.isBudgetChip("Unisoc", "ums9230"))
+        assertTrue(DevicePerformance.isBudgetChip("QTI", "SM4350"))
+        assertTrue(DevicePerformance.isBudgetChip("QTI", "SDM450"))
+        assertTrue(DevicePerformance.isBudgetChip("Samsung", "s5e3830"))
+        assertFalse(DevicePerformance.isBudgetChip("QTI", "SM6375"))
+        assertFalse(DevicePerformance.isBudgetChip("Google", "Tensor G3"))
+        assertFalse(DevicePerformance.isBudgetChip("", ""))
+    }
+
+    @Test
+    fun seenSlowScrollingTurnsAutoOn() {
+        assertTrue(DevicePerformance.resolveSmoothMode("auto", Tier.HIGH, seenSlowScrolling = true))
+        assertFalse(DevicePerformance.resolveSmoothMode("off", Tier.HIGH, seenSlowScrolling = true))
+    }
+
+    @Test
+    fun onlyAutoAndOffGetWatched() {
+        assertTrue(DevicePerformance.shouldWatchForSlowScrolling("auto", active = false))
+        assertFalse(DevicePerformance.shouldWatchForSlowScrolling("auto", active = true))
+        assertFalse(DevicePerformance.shouldWatchForSlowScrolling("off", active = false))
+        assertFalse(DevicePerformance.shouldWatchForSlowScrolling("on", active = true))
+    }
 }

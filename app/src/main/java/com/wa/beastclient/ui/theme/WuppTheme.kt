@@ -437,6 +437,19 @@ val WaEmberColors = WaColors(
 
 
 
+/**
+ * With "Follow phone theme" on, the picked theme is kept when it already matches the phone
+ * (a light theme in light mode, a dark one in dark mode). Otherwise Wupp uses Light or Dark.
+ */
+fun resolveFollowSystemTheme(picked: WuppThemeMode, follow: Boolean, systemDark: Boolean): WuppThemeMode {
+    if (!follow) return picked
+    return when {
+        colorsForTheme(picked).isDark == systemDark -> picked
+        systemDark -> WuppThemeMode.AMOLED
+        else -> WuppThemeMode.LIGHT
+    }
+}
+
 fun colorsForTheme(
     mode: WuppThemeMode,
     accent: WuppAccentColor = WuppAccentColor.DEFAULT,
@@ -530,6 +543,7 @@ val LocalWuppBubbleRadiusDp = staticCompositionLocalOf { 15 }
 @Composable
 fun WuppTheme(
     themeMode: WuppThemeMode = WuppThemeMode.AMOLED,
+    followSystemTheme: Boolean = false,
     accentColor: WuppAccentColor = WuppAccentColor.DEFAULT,
     pureBlackOled: Boolean = false,
     dynamicColors: Boolean = false,
@@ -553,6 +567,13 @@ fun WuppTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val pickedThemeMode = themeMode
+    @Suppress("NAME_SHADOWING")
+    val themeMode = resolveFollowSystemTheme(pickedThemeMode, followSystemTheme, systemDark)
+    // While following the phone, pure black only applies in the phone's dark mode.
+    @Suppress("NAME_SHADOWING")
+    val pureBlackOled = pureBlackOled && (!followSystemTheme || systemDark)
     val baseIsDark = pureBlackOled || colorsForTheme(themeMode).isDark
     val dynamicScheme = remember(dynamicColors, baseIsDark, context) {
         if (dynamicColors) resolvePlatformDynamicColorScheme(context, baseIsDark) else null

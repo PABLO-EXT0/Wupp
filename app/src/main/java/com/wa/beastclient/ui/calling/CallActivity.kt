@@ -352,6 +352,7 @@ class CallActivity : ComponentActivity() {
 
             WuppTheme(
                 themeMode = stealth.themeMode,
+                followSystemTheme = stealth.followSystemTheme,
                 accentColor = stealth.accentColor,
                 pureBlackOled = stealth.pureBlackOled,
                 dynamicColors = stealth.dynamicMaterialYou,

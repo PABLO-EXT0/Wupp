@@ -93,6 +93,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -467,6 +468,11 @@ fun ChatScreen(
     val pinnedMessages by remember(chatJid) { viewModel.observePinnedMessages(chatJid) }.collectAsStateWithLifecycle(initialValue = emptyList())
     var pinDurationDialogTarget by remember(chatJid) { mutableStateOf<MessageEntity?>(null) }
     val isChannel = chatJid.endsWith("@newsletter")
+    // Channels you own or admin get a message box for text posts and polls. Photos, videos,
+    // voice notes and stickers can't be posted to a channel from Wupp yet.
+    val channelsYouPostIn by remember { WaRealtimeService.channelsYouPostIn(context.applicationContext) }
+        .collectAsStateWithLifecycle()
+    val canPostInChannel = isChannel && chatJid in channelsYouPostIn
     // Who's typing here: the bubble under the newest message and the header line both use it.
     val typingSenderNames by WaRealtimeService.typingSenderNames.collectAsStateWithLifecycle()
     val typingKindState = remember(chatJid) { derivedStateOf { typingKindOf(chat?.chatPresence) } }
@@ -1055,13 +1061,14 @@ fun ChatScreen(
     }
     // Long texts open in place with "Read more"; the message's top stays where you were
     // reading. Meta AI's own answers show whole, like WhatsApp, so you can read them as typed.
-    val expandedLongTexts = remember(chatJid) { mutableStateMapOf<String, Boolean>() }
+    // A very long text opens step by step: each "Read more" shows the next part (#581).
+    val expandedLongTexts = remember(chatJid) { mutableStateMapOf<String, Int>() }
     val readMore = remember(readingKeeper, isBotChat, expandedLongTexts) {
         ReadMoreState(
-            isExpanded = { id -> expandedLongTexts[id] == true },
+            openedSteps = { id -> expandedLongTexts[id] ?: 0 },
             expand = { id ->
                 readingKeeper.keepTopOf(id)
-                expandedLongTexts[id] = true
+                expandedLongTexts[id] = (expandedLongTexts[id] ?: 0) + 1
             },
             canCollapse = { m -> !(isBotChat && !m.isFromMe) }
         )
@@ -3923,7 +3930,7 @@ fun ChatScreen(
                             )
                         }
                     }
-                } else if (!isChannel) {
+                } else if (!isChannel || canPostInChannel) {
 
                 // Live Voice Recording Elapsed Timer (ticks cleanly while active & not paused)
                 var recordingElapsedSec by remember(chatJid) { mutableIntStateOf(0) }
@@ -4343,7 +4350,10 @@ fun ChatScreen(
                                                 interactionSource = attachInteraction,
                                                 indication = null
                                             ) {
-                                                if (showAttachTray) {
+                                                if (isChannel) {
+                                                    // A poll is the only thing besides text a channel post can be here.
+                                                    showCreatePollDialog = true
+                                                } else if (showAttachTray) {
                                                     showAttachTray = false
                                                     draftFocusRequester.requestFocus()
                                                     keyboardController?.show()
@@ -4358,7 +4368,11 @@ fun ChatScreen(
                                     ) {
                                         Icon(
                                             imageVector = if (showAttachTray) Icons.Rounded.Keyboard else Icons.Rounded.Add,
-                                            contentDescription = if (showAttachTray) appString(R.string.chat_show_keyboard) else appString(R.string.chat_attach),
+                                            contentDescription = when {
+                                                isChannel -> appString(R.string.poll_label)
+                                                showAttachTray -> appString(R.string.chat_show_keyboard)
+                                                else -> appString(R.string.chat_attach)
+                                            },
                                             tint = colors.textPrimary,
                                             modifier = Modifier.size(if (showAttachTray) idleIconSize - 4.dp else idleIconSize)
                                         )
@@ -4391,6 +4405,7 @@ fun ChatScreen(
 
                                 // Far left: (+) by default, the camera when swapped, nothing when (+) is inside the field.
                                 when {
+                                    isChannel -> attachButton(Modifier.padding(bottom = 1.dp), 38.dp, 28.dp)
                                     swapCameraAndAttach -> cameraButton(Modifier.padding(bottom = 1.dp))
                                     !attachInsideField -> attachButton(Modifier.padding(bottom = 1.dp), 38.dp, 28.dp)
                                 }
@@ -4591,7 +4606,7 @@ fun ChatScreen(
                                                     }
                                                 }
                                                 KeyboardImageReceiver(
-                                                    enabled = canSendOutbound,
+                                                    enabled = canSendOutbound && !isChannel,
                                                     onImage = { uri, mime, release -> handleKeyboardImage(uri, mime, release) }
                                                 ) {
                                                     BasicTextField(
@@ -4639,10 +4654,11 @@ fun ChatScreen(
                                                     )
                                                 }
                                             }
-                                            if (attachInsideField) {
+                                            if (attachInsideField && !isChannel) {
                                                 attachButton(Modifier, 34.dp, 22.dp)
                                             }
-                                            IconButton(
+                                            // Stickers and GIFs can't go to a channel; the keyboard's emoji still can.
+                                            if (!isChannel) IconButton(
                                                 enabled = canSendOutbound,
                                                 onClick = {
                                                     if (showEmojiPicker) {
@@ -4739,9 +4755,12 @@ fun ChatScreen(
                                                     },
                                                     onLongClick = {
                                                         // Typed something: pick a day and time on wheels for it.
-                                                        editingScheduledMessage = null
-                                                        if (draftValue.text.isNotBlank()) showQuickSchedule = true
-                                                        else showScheduleDialog = true
+                                                        // Channel posts can't be scheduled from Wupp.
+                                                        if (!isChannel) {
+                                                            editingScheduledMessage = null
+                                                            if (draftValue.text.isNotBlank()) showQuickSchedule = true
+                                                            else showScheduleDialog = true
+                                                        }
                                                     }
                                                 ),
                                             contentAlignment = Alignment.Center
@@ -4753,7 +4772,7 @@ fun ChatScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                    } else {
+                                    } else if (!isChannel) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -5067,7 +5086,8 @@ fun ChatScreen(
                                 },
                                 onCreateSticker = {
                                     showStickerStudioDialog = true
-                                }
+                                },
+                                onStickerTabShown = { viewModel.fetchSyncedFavoriteStickers() }
                             )
                         }
                     }
@@ -7336,15 +7356,28 @@ internal fun MessageBubbleRow(
                     }
                 }
 
+                val tagLabelModifier = when {
+                    isMediaCard -> Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    isDocCard -> Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
+                    else -> Modifier.padding(top = 1.dp, bottom = 4.dp)
+                }
+                // "Broadcast" on a message the sender sent through their broadcast list.
+                if (msg.isBroadcast && !msg.isFromMe && !msg.isDeletedBySender) {
+                    MessageTagLabel(
+                        icon = Icons.Rounded.Campaign,
+                        text = stringResource(R.string.chat_broadcast_message),
+                        modifier = tagLabelModifier
+                    )
+                }
                 // "Forwarded" above the message, like WhatsApp; 5 forwards or more reads "Forwarded many times".
                 if (msg.isForwarded && !msg.isDeletedBySender) {
-                    ForwardedLabel(
-                        manyTimes = WaRealtimeService.isFrequentlyForwarded(msg),
-                        modifier = when {
-                            isMediaCard -> Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                            isDocCard -> Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
-                            else -> Modifier.padding(top = 1.dp, bottom = 4.dp)
-                        }
+                    MessageTagLabel(
+                        icon = Icons.AutoMirrored.Rounded.Forward,
+                        text = stringResource(
+                            if (WaRealtimeService.isFrequentlyForwarded(msg)) R.string.chat_forwarded_many_times
+                            else R.string.chat_forwarded
+                        ),
+                        modifier = tagLabelModifier
                     )
                 }
 
@@ -8459,7 +8492,11 @@ internal fun MessageBubbleRow(
 }
 
 @Composable
-private fun ForwardedLabel(manyTimes: Boolean, modifier: Modifier = Modifier) {
+private fun MessageTagLabel(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    modifier: Modifier = Modifier
+) {
     val colors = LocalWaColors.current
     // A bit brighter than secondary text, on a soft rounded background, so it reads at a glance.
     val tint = androidx.compose.ui.graphics.lerp(colors.textSecondary, colors.textPrimary, 0.35f)
@@ -8472,13 +8509,13 @@ private fun ForwardedLabel(manyTimes: Boolean, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.Forward,
+            imageVector = icon,
             contentDescription = null,
             tint = tint,
             modifier = Modifier.size(16.dp)
         )
         Text(
-            text = stringResource(if (manyTimes) R.string.chat_forwarded_many_times else R.string.chat_forwarded),
+            text = text,
             color = tint,
             fontSize = WuppTextSize.BodySmall,
             fontStyle = FontStyle.Italic,

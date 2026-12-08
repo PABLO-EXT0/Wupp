@@ -111,7 +111,12 @@ object VoiceNotePlaybackManager {
                 appContext?.let { startProximityMonitoring(it) }
             } else {
                 stopTicker()
-                appContext?.let { stopProximityMonitoringAndRestoreAudio(it) }
+                // A short buffering stop (the rewind when the phone reaches your ear) is not a
+                // pause. Ending the ear mode there looped: speaker, sensor again, rewind again, so
+                // a note held to the ear never really played. Only a real pause or end ends it.
+                if (!keepsEarMode(player.playWhenReady, player.playbackState)) {
+                    appContext?.let { stopProximityMonitoringAndRestoreAudio(it) }
+                }
             }
             appContext?.let { updatePlaybackNotification(it) }
         }
@@ -426,7 +431,8 @@ object VoiceNotePlaybackManager {
 
     private fun handleProximityChanged(context: Context, near: Boolean) {
         val player = exoPlayer ?: return
-        if (!player.isPlaying || isVoipCallActive()) return
+        // playWhenReady, not isPlaying: a note still buffering after a rewind is playing too.
+        if (!keepsEarMode(player.playWhenReady, player.playbackState) || isVoipCallActive()) return
         if (hasExternalAudioOutput(context)) {
             if (isEarpieceRouted) {
                 restoreSpeakerAudioRouting(context)
@@ -667,6 +673,13 @@ object VoiceNotePlaybackManager {
         if (durationMs <= 0L) return 0L
         return (durationMs * fraction.coerceIn(0f, 1f)).toLong().coerceIn(0L, durationMs)
     }
+
+    /**
+     * True while the note is meant to be playing: started and not paused, stopped or finished.
+     * Buffering counts, so the ear mode survives its own rewind.
+     */
+    internal fun keepsEarMode(playWhenReady: Boolean, playbackState: Int): Boolean =
+        playWhenReady && playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED
 
     internal fun isProximityNear(distanceCm: Float, maxRangeCm: Float): Boolean {
         if (maxRangeCm <= 0f || distanceCm < 0f) return false

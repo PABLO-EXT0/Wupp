@@ -11,6 +11,7 @@ mod mobile_companion;
 mod polls;
 mod runtime;
 mod scheduled;
+mod sticker_sync;
 mod status_post;
 mod video_rate;
 mod voip;

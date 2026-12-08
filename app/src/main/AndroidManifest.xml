@@ -95,6 +95,8 @@
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="text/*" />
                 <data android:mimeType="application/*" />
+                <!-- Any other file too, so every app can share into Wupp, like WhatsApp. -->
+                <data android:mimeType="*/*" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -132,6 +134,17 @@
             android:supportsPictureInPicture="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
             android:theme="@style/Theme.WaBeastClient" />
+
+        <!-- Wupp's own call service, like WhatsApp's: Android hands it each Wupp call, and it hears
+             "silence" when volume or power is pressed while a call rings. -->
+        <service
+            android:name=".core.calling.WuppConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".core.calling.CallForegroundService"

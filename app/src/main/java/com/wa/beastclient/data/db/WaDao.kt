@@ -1901,7 +1901,8 @@ interface WaDao {
                     hasHdCopy = effectiveMessage.hasHdCopy || existing.hasHdCopy,
                     isForwarded = effectiveMessage.isForwarded || existing.isForwarded,
                     forwardingScore = maxOf(effectiveMessage.forwardingScore, existing.forwardingScore),
-                    albumParentId = effectiveMessage.albumParentId.ifBlank { existing.albumParentId }
+                    albumParentId = effectiveMessage.albumParentId.ifBlank { existing.albumParentId },
+                    isBroadcast = effectiveMessage.isBroadcast || existing.isBroadcast
                 )
             )
         } else {
@@ -1969,6 +1970,41 @@ interface WaDao {
             )
         }
         return isNewMessage
+    }
+
+    /** Messages people sent you through their broadcast list that were saved under the hidden list chat. */
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE chat_jid LIKE '%@broadcast'
+          AND chat_jid != 'status@broadcast'
+          AND is_from_me = 0
+          AND sender_jid != ''
+          AND sender_jid NOT LIKE '%@broadcast'
+          AND sender_jid NOT LIKE '%@g.us'
+        ORDER BY timestamp ASC
+        """
+    )
+    suspend fun getStrandedBroadcastListMessages(): List<MessageEntity>
+
+    /**
+     * Moves broadcast list messages saved under the hidden list chat into the sender's own chat,
+     * where WhatsApp shows them, and marks them as broadcasts. Returns how many moved.
+     */
+    @Transaction
+    suspend fun moveBroadcastListMessagesToSenders(): Int {
+        val stranded = getStrandedBroadcastListMessages()
+        for (message in stranded) {
+            val moved = message.copy(chatJid = message.senderJid, isBroadcast = true)
+            upsertMessage(moved)
+            upsertIncomingMessageAndRefreshChat(
+                message = moved,
+                chatNameHint = moved.senderName,
+                isGroup = false,
+                incrementUnread = false
+            )
+        }
+        return stranded.size
     }
 
     @Transaction

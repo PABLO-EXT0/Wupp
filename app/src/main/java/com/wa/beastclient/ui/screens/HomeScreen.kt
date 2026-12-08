@@ -51,6 +51,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.defaultMinSize
@@ -362,6 +368,7 @@ import com.wa.beastclient.ui.components.AccountSwitcherSheet
 import com.wa.beastclient.ui.components.GitHubFeedbackDialog
 import com.wa.beastclient.ui.components.GitHubFeedbackType
 import com.wa.beastclient.ui.MainViewModel
+import com.wa.beastclient.ui.normalizeSenderJid
 import com.wa.beastclient.ui.TOP_CHAT_PREWARM_COUNT
 import com.wa.beastclient.ui.archivedThreadsFor
 import com.wa.beastclient.ui.components.ChatLongPressBehavior
@@ -561,6 +568,7 @@ fun HomeScreen(
         allContacts.associateBy { com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.stripDevice(it.jid) }
     }
     val unsavedGroupSenders by viewModel.groupsWithUnsavedLastSender.collectAsStateWithLifecycle()
+    val unsavedPrivateChats by viewModel.unsavedPrivateChats.collectAsStateWithLifecycle()
     val participantMeta by viewModel.participantMeta.collectAsStateWithLifecycle()
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val selectedChip by viewModel.selectedFilter.collectAsStateWithLifecycle()
@@ -616,6 +624,10 @@ fun HomeScreen(
     val bulkResult by viewModel.bulkVerifyOutput.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // #560: open the Meta AI chat Wupp already talks to, like the official button.
+    val openMetaAi: () -> Unit = {
+        onOpenChat(resolveHomeMetaAiChatJid(viewModel.allChats.value, WaRealtimeService.savedActiveMetaAiJid(context)))
+    }
 
     // One count for the tab badges and the Unread chips, the same rows the Unread chip lists.
     val homeUnreadCounts by viewModel.homeUnreadCounts.collectAsStateWithLifecycle()
@@ -1012,6 +1024,7 @@ fun HomeScreen(
     CompositionLocalProvider(
         LocalHomeWallpaperOn provides homeWallpaperOn,
         LocalUnsavedGroupSenders provides unsavedGroupSenders,
+        LocalUnsavedPrivateChats provides unsavedPrivateChats,
         LocalSelfChatIdentity provides selfChatIdentity,
         LocalContactsByJid provides contactsByJid,
         LocalLidToPn provides lidToPnMap
@@ -1503,6 +1516,23 @@ fun HomeScreen(
                         ) {
                             when (chromeTab) {
                                 0, 4 -> {
+                                    if (stealth.metaAiButtonPlace == StealthMatrixManager.META_AI_BUTTON_TOP && bridgeStatus.isLoggedIn) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(iosCircleBg)
+                                                .clickable(onClick = openMetaAi),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = appString(R.string.home_meta_ai_button),
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                     if (!stealth.hideHomeCameraShortcut) {
                                         Box(
                                             modifier = Modifier
@@ -1774,16 +1804,10 @@ fun HomeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // #560: Meta AI above New chat, like WhatsApp. Only when a working Meta AI
-                        // chat already exists here; the old fixed address no longer answers.
-                        val metaAiChatJid = if (stealth.showHomeMetaAiButton && bridgeStatus.isLoggedIn) {
-                            remember(allChats) { findHomeMetaAiChatJid(allChats) }
-                        } else {
-                            null
-                        }
-                        if (metaAiChatJid != null) {
+                        // #560: Meta AI above New chat, like WhatsApp (the place is picked in Settings).
+                        if (stealth.metaAiButtonPlace == StealthMatrixManager.META_AI_BUTTON_FAB && bridgeStatus.isLoggedIn) {
                             androidx.compose.material3.SmallFloatingActionButton(
-                                onClick = { onOpenChat(metaAiChatJid) },
+                                onClick = openMetaAi,
                                 containerColor = colors.elevatedBar,
                                 contentColor = colors.textPrimary,
                                 shape = CircleShape
@@ -2394,8 +2418,9 @@ fun HomeScreen(
     }
 
     if (showQuickContactPicker) {
-        NewChatPickerDialog(
+        SelectContactPage(
             ownJid = bridgeStatus.ownJid,
+            ownName = ownPushName,
             chats = allChats,
             contacts = allContacts,
             onDismiss = { showQuickContactPicker = false },
@@ -2537,6 +2562,8 @@ fun HomeScreen(
             onDismiss = { showThemePickerDialog = false },
             selectedAccent = stealth.accentColor,
             onSelectAccent = { viewModel.setAccentColor(it) },
+            followSystemTheme = stealth.followSystemTheme,
+            onToggleFollowSystemTheme = { viewModel.setFollowSystemTheme(it) },
             pureBlackOled = stealth.pureBlackOled,
             onTogglePureBlackOled = { viewModel.setPureBlackOled(it) },
             dynamicMaterialYou = stealth.dynamicMaterialYou,
@@ -3395,7 +3422,8 @@ private fun CallsTab(
         val callableContacts = remember(callDirectory, normalizedQuery, queryDigits) {
             val narrowed = if (normalizedQuery.isEmpty()) callDirectory.filter { it.isKnown }
             else callDirectory.filter { it.matchesPickerQuery(normalizedQuery, queryDigits) }
-            narrowed.take(80).map { it.toPickerChat() }
+            // No cap: the list is lazy, and people past the first 80 were simply missing.
+            narrowed.map { it.toPickerChat() }
         }
 
         val displayedLogs = remember(filteredLogs, callFilter, chatLookup) {
@@ -4652,6 +4680,9 @@ internal data class ChatRowPreview(
     val text: String
 )
 
+/** Private chats with someone you haven't saved (see MainViewModel): their title gets "~ ". */
+internal val LocalUnsavedPrivateChats = androidx.compose.runtime.compositionLocalOf<Set<String>> { emptySet() }
+
 /** Groups whose last message came from someone you haven't saved (see MainViewModel). */
 internal val LocalUnsavedGroupSenders = androidx.compose.runtime.compositionLocalOf<Set<String>> { emptySet() }
 
@@ -4984,7 +5015,16 @@ internal fun ChatListRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isSelfChat) selfChatTitle(chat, selfChat) else chatListTitle(chat, contactsByJid, lidToPn),
+                        text = if (isSelfChat) {
+                            selfChatTitle(chat, selfChat)
+                        } else {
+                            chatListTitle(
+                                chat = chat,
+                                unsaved = normalizeSenderJid(chat.jid) in LocalUnsavedPrivateChats.current,
+                                contactsByJid = contactsByJid,
+                                lidToPn = lidToPn
+                            )
+                        },
                         color = colors.textPrimary,
                         fontWeight = when {
                             airyRows -> if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal
@@ -6213,14 +6253,27 @@ internal fun isStatusSenderMuted(
 }
 
 /**
- * The Meta AI chat the Home button opens (#560): a working @bot chat named Meta AI, never the
- * old fixed address, which no longer answers. Null hides the button.
+ * The chat the Meta AI button opens (#560): the Meta AI address Wupp already routes to, then a
+ * working @bot Meta AI chat, then any Meta AI chat, and otherwise a new Meta AI chat. Messages
+ * sent from a new chat still go to the working address once Wupp has learned it.
  */
-internal fun findHomeMetaAiChatJid(chats: List<ChatEntity>): String? =
-    chats.firstOrNull { chat ->
-        com.wa.beastclient.core.service.MetaAiJids.isFreshBotJid(chat.jid) &&
-            com.wa.beastclient.core.service.MetaAiJids.isMetaAi(chat.jid, chat.name)
-    }?.jid
+internal fun resolveHomeMetaAiChatJid(chats: List<ChatEntity>, activeJid: String?): String {
+    val ids = com.wa.beastclient.core.service.MetaAiJids
+    activeJid?.takeIf { it.isNotBlank() && !ids.isLegacy(it) }?.let { return ids.normalizeBot(it) }
+    chats.firstOrNull { ids.isFreshBotJid(it.jid) && ids.isMetaAi(it.jid, it.name, activeJid) }?.let { return it.jid }
+    chats.firstOrNull { ids.isMetaAi(it.jid, it.name, activeJid) }?.let { return it.jid }
+    return ids.LEGACY_BOT_JID
+}
+
+/** Label for each Meta AI button place (#560). */
+@Composable
+private fun metaAiButtonPlaceLabel(place: String): String = stringResource(
+    when (place) {
+        StealthMatrixManager.META_AI_BUTTON_TOP -> R.string.settings_meta_ai_place_top
+        StealthMatrixManager.META_AI_BUTTON_OFF -> R.string.settings_meta_ai_place_off
+        else -> R.string.settings_meta_ai_place_fab
+    }
+)
 
 /** "24 hours (WhatsApp)", "3 days", "1 week", "30 days" for the "Keep statuses for" choice (#574). */
 @Composable
@@ -7272,6 +7325,7 @@ private fun ToolsVaultTab(
     val isSwitchingAccount by viewModel.isSwitchingAccount.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val includePreReleases by viewModel.includePreReleases.collectAsStateWithLifecycle()
+    val updatePopupEnabled by viewModel.updatePopupEnabled.collectAsStateWithLifecycle()
     var ownProfile by remember { mutableStateOf(OwnProfileUi()) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.ALL) }
     var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
@@ -7342,6 +7396,7 @@ private fun ToolsVaultTab(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showClockFormatDialog by remember { mutableStateOf(false) }
     var showStatusKeepDialog by remember { mutableStateOf(false) }
+    var showMetaAiPlaceDialog by remember { mutableStateOf(false) }
     var showHideNotifGuide by remember { mutableStateOf(false) }
     var showCallingSetupDialog by remember { mutableStateOf(false) }
     var showAntiCallDialog by remember { mutableStateOf(false) }
@@ -8443,6 +8498,8 @@ private fun ToolsVaultTab(
                                     },
                                     selectedAccent = stealth.accentColor,
                                     onSelectAccent = { viewModel.setAccentColor(it) },
+                                    followSystemTheme = stealth.followSystemTheme,
+                                    onToggleFollowSystemTheme = { viewModel.setFollowSystemTheme(it) },
                                     pureBlackOled = stealth.pureBlackOled,
                                     onTogglePureBlackOled = { viewModel.setPureBlackOled(it) },
                                     dynamicMaterialYou = stealth.dynamicMaterialYou,
@@ -8676,9 +8733,8 @@ private fun ToolsVaultTab(
                         ExpressiveSegmentedSwitchRow(
                             icon = WuppGlyphs.Gauge,
                             title = stringResource(R.string.settings_look_smooth_mode_title),
-                            checked = remember(stealth.smoothMode) {
-                                com.wa.beastclient.core.perf.DevicePerformance.smoothModeActive(context, stealth.smoothMode)
-                            },
+                            // Not remembered: it also follows what Wupp learned about this phone.
+                            checked = com.wa.beastclient.core.perf.DevicePerformance.smoothModeActive(context, stealth.smoothMode),
                             position = ExpressiveSegmentPosition.MIDDLE,
                             onInfoClick = {
                                 infoDialogContent = context.getString(R.string.settings_look_smooth_mode_title) to
@@ -8770,18 +8826,16 @@ private fun ToolsVaultTab(
                                 viewModel.updateGlobalStealth { c -> c.copy(hideHomeCameraShortcut = it) }
                             }
                         )
-                        ExpressiveSegmentedSwitchRow(
+                        ExpressiveSegmentedActionRow(
                             icon = Icons.Rounded.AutoAwesome,
                             title = stringResource(R.string.settings_look_meta_ai_button_title),
-                            checked = stealth.showHomeMetaAiButton,
+                            subtitle = metaAiButtonPlaceLabel(stealth.metaAiButtonPlace),
                             position = ExpressiveSegmentPosition.MIDDLE,
                             onInfoClick = {
                                 infoDialogContent = context.getString(R.string.settings_look_meta_ai_button_title) to
                                     context.getString(R.string.settings_look_meta_ai_button_subtitle)
                             },
-                            onCheckedChange = {
-                                viewModel.updateGlobalStealth { c -> c.copy(showHomeMetaAiButton = it) }
-                            }
+                            onClick = { showMetaAiPlaceDialog = true }
                         )
                         ExpressiveSegmentedSwitchRow(
                             icon = WuppGlyphs.BadgeSlash,
@@ -9104,6 +9158,14 @@ private fun ToolsVaultTab(
                                     else -> viewModel.checkForUpdates(silent = false)
                                 }
                             }
+                        )
+                        ExpressiveSegmentedSwitchRow(
+                            icon = WuppGlyphs.NotifyStack,
+                            title = stringResource(R.string.settings_update_popup_title),
+                            subtitle = stringResource(R.string.settings_update_popup_subtitle),
+                            checked = updatePopupEnabled,
+                            position = ExpressiveSegmentPosition.MIDDLE,
+                            onCheckedChange = { viewModel.setUpdatePopupEnabled(it) }
                         )
                         ExpressiveSegmentedSwitchRow(
                             icon = WuppGlyphs.Flask,
@@ -9569,6 +9631,63 @@ private fun ToolsVaultTab(
         )
     }
 
+    if (showMetaAiPlaceDialog) {
+        val colors = LocalWaColors.current
+        AlertDialog(
+            onDismissRequest = { showMetaAiPlaceDialog = false },
+            containerColor = colors.elevatedBar,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textPrimary,
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_look_meta_ai_button_title),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = WuppTextSize.TitleLarge
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StealthMatrixManager.META_AI_BUTTON_PLACES.forEach { place ->
+                        val selected = place == stealth.metaAiButtonPlace
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(WuppRadius.Medium))
+                                .background(if (selected) colors.pillActiveBg else Color.Transparent)
+                                .clickable {
+                                    viewModel.updateGlobalStealth { c -> c.copy(metaAiButtonPlace = place) }
+                                    showMetaAiPlaceDialog = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = metaAiButtonPlaceLabel(place),
+                                color = if (selected) colors.pillActiveText else colors.textPrimary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = WuppTextSize.BodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = appString(R.string.home_appearance_selected),
+                                    tint = colors.accentGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMetaAiPlaceDialog = false }) {
+                    Text(stringResource(R.string.common_close), color = colors.accentGreen)
+                }
+            }
+        )
+    }
+
     if (showStatusKeepDialog) {
         val colors = LocalWaColors.current
         AlertDialog(
@@ -9790,8 +9909,9 @@ private fun ToolsVaultTab(
 }
 
 @Composable
-private fun NewChatPickerDialog(
+private fun SelectContactPage(
     ownJid: String = "",
+    ownName: String = "",
     chats: List<ChatEntity>,
     contacts: List<ContactEntity>,
     onDismiss: () -> Unit,
@@ -9804,12 +9924,15 @@ private fun NewChatPickerDialog(
     val pickerContext = LocalContext.current
     var query by remember { mutableStateOf("") }
     val selfChatJid = remember(ownJid) { StealthMatrixManager.canonicalSelfChatJid(ownJid) }
-    val selfChatEntry = remember(selfChatJid, ownJid, chats, contacts) {
+    val selfChatEntry = remember(selfChatJid, ownJid, ownName, chats, contacts) {
         if (selfChatJid.isBlank()) null
         else {
             val existingChat = chats.firstOrNull { StealthMatrixManager.isSelfChatJid(it.jid, ownJid) }
             val existingContact = contacts.firstOrNull { StealthMatrixManager.isSelfChatJid(it.jid, ownJid) }
-            val resolvedName = existingChat?.name?.takeIf { it.isNotBlank() }
+            // Your own WhatsApp name first, like the Home list, so a name that wrongly landed on
+            // your chat or contact row never shows as "you".
+            val resolvedName = ownName.trim().takeIf { it.isNotBlank() }
+                ?: existingChat?.name?.takeIf { it.isNotBlank() }
                 ?: existingContact?.name?.takeIf { it.isNotBlank() }
                 ?: "+${selfChatJid.substringBefore("@")}"
             val formattedTitle = if (resolvedName.contains("(You)", ignoreCase = true)) {
@@ -9836,242 +9959,324 @@ private fun NewChatPickerDialog(
         ).sortedWith(contactPickerOrder)
     }
     val digitsQuery = remember(query) { query.filter { it.isDigit() } }
+    // Everyone you know, A to Z, with no cap: a long list stays cheap because rows load lazily.
+    // Strangers from groups only show up when searched.
+    val knownCount = remember(mergedContacts) { mergedContacts.count { it.isKnown } }
     val filtered = remember(mergedContacts, query) {
         val q = query.trim().lowercase()
         val qDigits = q.filter { it.isDigit() }
         val matches = if (q.isEmpty()) mergedContacts.filter { it.isKnown }
         else mergedContacts.filter { it.matchesPickerQuery(q, qDigits) }
-        matches.take(60).map { it.toPickerChat() }
+        matches.map { it.toPickerChat() }
     }
-    AlertDialog(
+    var searching by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.elevatedBar,
-        title = { Text(stringResource(R.string.ui_home_select_contact), color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text(stringResource(R.string.ui_in_app_contact_picker_search_name_or_number)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                val showSelfEntry = remember(selfChatEntry, query) {
-                    val entry = selfChatEntry ?: return@remember false
-                    val q = query.trim().lowercase()
-                    q.isEmpty() ||
-                        "message yourself".contains(q) ||
-                        "you".contains(q) ||
-                        entry.name.lowercase().contains(q) ||
-                        entry.jid.lowercase().contains(q)
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        // Back closes the search first, like WhatsApp, then the page.
+        androidx.activity.compose.BackHandler(enabled = searching) {
+            searching = false
+            query = ""
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.appSurface)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = {
+                    if (searching) {
+                        searching = false
+                        query = ""
+                    } else {
+                        onDismiss()
+                    }
+                }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.full_screen_status_viewer_back),
+                        tint = colors.textPrimary
+                    )
                 }
-                LazyColumn(modifier = Modifier.height(260.dp)) {
-                    item(key = "new_contact_qr_row") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    val insertIntent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
-                                        type = ContactsContract.RawContacts.CONTENT_TYPE
-                                    }
-                                    runCatching { pickerContext.startActivity(insertIntent) }.onFailure {
-                                        Toast.makeText(pickerContext, appString(R.string.chat_no_contacts_app_available), Toast.LENGTH_SHORT).show()
-                                    }
+                if (searching) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            color = colors.textPrimary,
+                            fontSize = WuppTextSize.Title
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accentGreen),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                            .focusRequester(searchFocus),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.ui_in_app_contact_picker_search_name_or_number),
+                                        color = colors.textSecondary,
+                                        fontSize = WuppTextSize.Title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accentGreen),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PersonAdd,
-                                    contentDescription = appString(R.string.ui_home_new_contact),
-                                    tint = colors.accentGreen.contrastingContentColor(),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.ui_home_new_contact),
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button) { onOpenQrScanner() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.QrCode2,
-                                    contentDescription = appString(R.string.home_scan_or_show_qr_code),
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                inner()
                             }
                         }
+                    )
+                    LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.ui_home_select_contact),
+                            color = colors.textPrimary,
+                            fontSize = WuppTextSize.Title,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = androidx.compose.ui.res.pluralStringResource(
+                                R.plurals.select_contact_count,
+                                knownCount,
+                                knownCount
+                            ),
+                            color = colors.textSecondary,
+                            fontSize = WuppTextSize.Label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { searching = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.username_search),
+                            tint = colors.textPrimary
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.select_contact_more_options),
+                                tint = colors.textPrimary
+                            )
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.ui_home_linked_devices)) },
+                                onClick = {
+                                    showMenu = false
+                                    onOpenLinkedDevices()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .imePadding()
+            ) {
+                if (!searching) {
+                    item(key = "new_contact_qr_row") {
+                        SelectContactActionRow(
+                            icon = Icons.Rounded.PersonAdd,
+                            label = stringResource(R.string.ui_home_new_contact),
+                            onClick = {
+                                val insertIntent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                                    type = ContactsContract.RawContacts.CONTENT_TYPE
+                                }
+                                runCatching { pickerContext.startActivity(insertIntent) }.onFailure {
+                                    Toast.makeText(pickerContext, appString(R.string.chat_no_contacts_app_available), Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            trailing = {
+                                IconButton(onClick = onOpenQrScanner) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCode2,
+                                        contentDescription = appString(R.string.home_scan_or_show_qr_code),
+                                        tint = colors.textPrimary
+                                    )
+                                }
+                            }
+                        )
                     }
                     // Find someone by their WhatsApp @username (#98).
                     item(key = "find_username_row") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onFindUsername(if (query.trim().startsWith("@")) query.trim() else "")
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accentGreen.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AlternateEmail,
-                                    contentDescription = null,
-                                    tint = colors.accentGreen,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.username_find_title),
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        SelectContactActionRow(
+                            icon = Icons.Rounded.AlternateEmail,
+                            label = stringResource(R.string.username_find_title),
+                            onClick = { onFindUsername("") }
+                        )
                     }
-                    if (showSelfEntry && selfChatEntry != null) {
-                        item(key = "self_${selfChatEntry.jid}") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelectChat(selfChatEntry.jid) }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ContactAvatar(
-                                    jid = selfChatEntry.jid,
-                                    avatarPath = selfChatEntry.avatarPath,
-                                    isGroup = false,
-                                    size = 36.dp
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = selfChatEntry.name,
-                                        color = colors.accentGreen,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = selfChatEntry.aboutText,
-                                        color = colors.textSecondary,
-                                        fontSize = WuppTextSize.Label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (digitsQuery.length >= 6 &&
-                        !StealthMatrixManager.isSelfChatJid("$digitsQuery@s.whatsapp.net", ownJid) &&
-                        filtered.none { it.jid.substringBefore("@") == digitsQuery }
-                    ) {
-                        val directJid = "$digitsQuery@s.whatsapp.net"
-                        item(key = "direct_$directJid") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelectChat(directJid) }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.accentGreen.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChatBubbleOutline,
-                                        contentDescription = null,
-                                        tint = colors.accentGreen,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = appString(R.string.home_start_chat_with, digitsQuery),
-                                    color = colors.accentGreen,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                    items(filtered, key = { it.jid }) { c ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectChat(c.jid) }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ContactAvatar(
-                                jid = c.jid,
-                                avatarPath = c.avatarPath,
-                                isGroup = false,
-                                size = 36.dp
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = c.name.ifBlank { c.jid.substringBefore("@") },
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (c.aboutText.isNotBlank()) {
-                                    Text(
-                                        text = c.aboutText,
-                                        color = colors.textSecondary,
-                                        fontSize = WuppTextSize.Label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
+                } else if (query.trim().startsWith("@")) {
+                    item(key = "find_username_row") {
+                        SelectContactActionRow(
+                            icon = Icons.Rounded.AlternateEmail,
+                            label = stringResource(R.string.username_find_title),
+                            onClick = { onFindUsername(query.trim()) }
+                        )
                     }
                 }
+                if (digitsQuery.length >= 6 &&
+                    !StealthMatrixManager.isSelfChatJid("$digitsQuery@s.whatsapp.net", ownJid) &&
+                    filtered.none { it.jid.substringBefore("@") == digitsQuery }
+                ) {
+                    val directJid = "$digitsQuery@s.whatsapp.net"
+                    item(key = "direct_$directJid") {
+                        SelectContactActionRow(
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            label = appString(R.string.home_start_chat_with, digitsQuery),
+                            onClick = { onSelectChat(directJid) }
+                        )
+                    }
+                }
+                if (filtered.isNotEmpty() || (showSelfEntry(selfChatEntry, query) && selfChatEntry != null)) {
+                    item(key = "contacts_header") {
+                        Text(
+                            text = stringResource(R.string.select_contact_section_whatsapp),
+                            color = colors.textSecondary,
+                            fontSize = WuppTextSize.Label,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp)
+                        )
+                    }
+                }
+                if (showSelfEntry(selfChatEntry, query) && selfChatEntry != null) {
+                    item(key = "self_${selfChatEntry.jid}") {
+                        SelectContactPersonRow(
+                            chat = selfChatEntry,
+                            subtitle = selfChatEntry.aboutText,
+                            onClick = { onSelectChat(selfChatEntry.jid) }
+                        )
+                    }
+                }
+                items(filtered, key = { it.jid }) { c ->
+                    SelectContactPersonRow(
+                        chat = c,
+                        subtitle = c.aboutText,
+                        onClick = { onSelectChat(c.jid) }
+                    )
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onOpenLinkedDevices) {
-                Text(stringResource(R.string.ui_home_linked_devices), color = colors.accentGreen)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
         }
-    )
+    }
+}
+
+/** The self row ("You") shows with no search, or when the search matches it. */
+private fun showSelfEntry(entry: ChatEntity?, query: String): Boolean {
+    entry ?: return false
+    val q = query.trim().lowercase()
+    return q.isEmpty() ||
+        "message yourself".contains(q) ||
+        "you".contains(q) ||
+        entry.name.lowercase().contains(q) ||
+        entry.jid.lowercase().contains(q)
+}
+
+/** A shortcut at the top of Select contact (New contact, Find by username), like WhatsApp's. */
+@Composable
+private fun SelectContactActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val colors = LocalWaColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(colors.accentGreen),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colors.accentGreen.contrastingContentColor(),
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = label,
+            color = colors.textPrimary,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        trailing?.invoke()
+    }
+}
+
+/** One person in Select contact: picture, name, and their about line when there is one. */
+@Composable
+private fun SelectContactPersonRow(chat: ChatEntity, subtitle: String, onClick: () -> Unit) {
+    val colors = LocalWaColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ContactAvatar(
+            jid = chat.jid,
+            avatarPath = chat.avatarPath,
+            isGroup = false,
+            size = 44.dp
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = chat.name.ifBlank { chat.jid.substringBefore("@") },
+                color = colors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = colors.textSecondary,
+                    fontSize = WuppTextSize.Label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -10339,23 +10544,41 @@ internal fun selfChatTitle(chat: ChatEntity, self: SelfChatIdentity): String {
 internal fun selfChatTickStatus(status: String): String =
     if (com.wa.beastclient.data.db.WaDao.deliveryRank(status) >= 1) "READ" else status
 
+/**
+ * [unsaved] puts WhatsApp's "~ " before the name of someone you haven't saved, as group
+ * previews already do. Never before a bare phone number, a group, or Meta AI.
+ */
 internal fun chatListTitle(
     chat: ChatEntity,
+    unsaved: Boolean = false,
     contactsByJid: Map<String, ContactEntity> = emptyMap(),
     lidToPn: Map<String, String> = emptyMap()
 ): String {
     if (chat.isGroup) {
-        return chat.name.ifBlank { "Group" }
+        return chat.name.ifBlank { chat.jid.substringBefore("@") }.ifBlank { "Group" }
     }
-    val cleanJid = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.stripDevice(chat.jid)
-    return com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
-        jid = chat.jid,
-        explicitName = chat.name,
-        chatsByJid = mapOf(cleanJid to chat),
-        contactsByJid = contactsByJid,
-        lidToPn = lidToPn,
-        isGroup = false
-    )
+    val raw = if (contactsByJid.isNotEmpty() || lidToPn.isNotEmpty()) {
+        val cleanJid = com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.stripDevice(chat.jid)
+        com.wa.beastclient.domain.contacts.ParticipantDisplayResolver.resolveDisplayName(
+            jid = chat.jid,
+            explicitName = chat.name,
+            chatsByJid = mapOf(cleanJid to chat),
+            contactsByJid = contactsByJid,
+            lidToPn = lidToPn,
+            isGroup = false
+        )
+    } else {
+        chat.name.ifBlank { chat.jid.substringBefore("@") }
+    }
+    val looksLikeNumber = raw.isNotEmpty() && raw.all { it.isDigit() || it == '+' || it == ' ' || it == '-' }
+    val markUnsaved = unsaved && !looksLikeNumber && raw.isNotBlank() &&
+        !com.wa.beastclient.core.service.MetaAiJids.isMetaAi(chat.jid, chat.name)
+    if (markUnsaved) return "~ $raw"
+    if (chat.jid.endsWith("@lid")) return raw
+    if (!looksLikeNumber) return raw
+    return com.wa.beastclient.domain.contacts.DeviceContactFallbackResolver
+        .formatIntlPhoneCompact(raw)
+        .ifBlank { raw }
 }
 
 /** Saved contacts first, then people with a chat, then named before bare numbers, then by name. */

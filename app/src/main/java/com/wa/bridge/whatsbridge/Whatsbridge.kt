@@ -361,6 +361,14 @@ object Whatsbridge {
     @JvmStatic
     fun hasCachedMediaMeta(messageId: String): Boolean = nativeHasCachedMediaMeta(messageId)
 
+    /**
+     * Downloads the picture of a sticker favorited in the official app ([stickerId] starts with
+     * `favsync_`) and returns its path. Kept after the first time. Blocks; call off the main thread.
+     */
+    @JvmStatic
+    fun downloadSyncedFavoriteSticker(stickerId: String): String =
+        nativeDownloadSyncedFavoriteSticker(stickerId).orEmpty()
+
     /** True while the bridge is still downloading this item, or waiting for its turn. */
     @JvmStatic
     fun isMediaDownloadInFlight(messageId: String): Boolean = nativeIsMediaDownloadInFlight(messageId)
@@ -688,6 +696,7 @@ object Whatsbridge {
     private external fun nativeGetCachedGroupParticipantsJson(groupJid: String): String?
     private external fun nativeHasCachedMediaMeta(messageId: String): Boolean
     private external fun nativeIsMediaDownloadInFlight(messageId: String): Boolean
+    private external fun nativeDownloadSyncedFavoriteSticker(stickerId: String): String?
     private external fun nativeRequestMediaDownload(
         chatJid: String,
         senderJid: String,

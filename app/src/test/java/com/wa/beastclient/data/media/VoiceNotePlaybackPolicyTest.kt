@@ -90,6 +90,16 @@ class VoiceNotePlaybackPolicyTest {
     }
 
     @Test
+    fun keepsEarMode_survivesItsOwnRewindButNotAPause() {
+        // The rewind at the ear buffers for a moment while still meant to play.
+        assertTrue(VoiceNotePlaybackManager.keepsEarMode(true, androidx.media3.common.Player.STATE_BUFFERING))
+        assertTrue(VoiceNotePlaybackManager.keepsEarMode(true, androidx.media3.common.Player.STATE_READY))
+        assertFalse(VoiceNotePlaybackManager.keepsEarMode(false, androidx.media3.common.Player.STATE_READY))
+        assertFalse(VoiceNotePlaybackManager.keepsEarMode(true, androidx.media3.common.Player.STATE_ENDED))
+        assertFalse(VoiceNotePlaybackManager.keepsEarMode(true, androidx.media3.common.Player.STATE_IDLE))
+    }
+
+    @Test
     fun computeEarpieceRewindPositionMs_clampsAtZero() {
         assertEquals(0L, VoiceNotePlaybackManager.computeEarpieceRewindPositionMs(200L, 500L))
         assertEquals(1_500L, VoiceNotePlaybackManager.computeEarpieceRewindPositionMs(2_000L, 500L))

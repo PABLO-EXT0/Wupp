@@ -74,6 +74,7 @@ object WuppUpdater {
     private const val KEY_AUTO_CHECK = "auto_check_enabled"
     private const val KEY_INCLUDE_PRE_RELEASES = "include_pre_releases"
     private const val KEY_SKIPPED_TAG = "skipped_release_tag"
+    private const val KEY_SHOW_PROMPT = "show_update_prompt"
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val AUTO_CHECK_INTERVAL_MS = 60_000L
     private const val UPDATE_CHANNEL_ID = "wupp_updates_channel"
@@ -87,6 +88,10 @@ object WuppUpdater {
 
     private val _includePreReleases = MutableStateFlow(false)
     val includePreReleases: StateFlow<Boolean> = _includePreReleases.asStateFlow()
+
+    private val _promptEnabled = MutableStateFlow(true)
+    /** Off: Wupp still checks, but only shows new versions in Settings, with no popup or notification. */
+    val promptEnabled: StateFlow<Boolean> = _promptEnabled.asStateFlow()
 
     private val _showPromptDialog = MutableStateFlow(false)
     val showPromptDialog: StateFlow<Boolean> = _showPromptDialog.asStateFlow()
@@ -143,6 +148,7 @@ object WuppUpdater {
         }
         _autoCheckEnabled.value = true
         _includePreReleases.value = prefs.getBoolean(KEY_INCLUDE_PRE_RELEASES, false)
+        _promptEnabled.value = prefs.getBoolean(KEY_SHOW_PROMPT, true)
         initialized = true
     }
 
@@ -154,6 +160,19 @@ object WuppUpdater {
             .apply()
         _autoCheckEnabled.value = true
     }
+
+    fun setPromptEnabled(context: Context, enabled: Boolean) {
+        init(context)
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_PROMPT, enabled)
+            .apply()
+        _promptEnabled.value = enabled
+        if (!enabled) _showPromptDialog.value = false
+    }
+
+    /** A popup Wupp opens by itself (not one you asked for) only shows while the switch is on. */
+    private fun mayAutoPrompt(): Boolean = _promptEnabled.value && !dismissedInCurrentVisit
 
     fun setIncludePreReleases(context: Context, enabled: Boolean) {
         init(context)
@@ -194,7 +213,7 @@ object WuppUpdater {
         init(appCtx)
         if (!_autoCheckEnabled.value) return
         val current = _state.value
-        if (!dismissedInCurrentVisit &&
+        if (mayAutoPrompt() &&
             (current is UpdateUiState.UpdateAvailable || current is UpdateUiState.ReadyToInstall)
         ) {
             _showPromptDialog.value = true
@@ -230,7 +249,7 @@ object WuppUpdater {
         }
 
         if (_state.value is UpdateUiState.Downloading) {
-            if (!silent || !dismissedInCurrentVisit) _showPromptDialog.value = true
+            if (!silent || mayAutoPrompt()) _showPromptDialog.value = true
             return _state.value
         }
 
@@ -240,7 +259,7 @@ object WuppUpdater {
             val lastCheck = prefs.getLong(KEY_LAST_CHECK_MS, 0L)
             if (now - lastCheck < AUTO_CHECK_INTERVAL_MS && _state.value !is UpdateUiState.Idle) {
                 val cur = _state.value
-                if (!dismissedInCurrentVisit &&
+                if (mayAutoPrompt() &&
                     (cur is UpdateUiState.UpdateAvailable || cur is UpdateUiState.ReadyToInstall)
                 ) {
                     _showPromptDialog.value = true
@@ -275,7 +294,7 @@ object WuppUpdater {
                             UpdateUiState.UpdateAvailable(release)
                         }
                         _state.value = nextState
-                        if (!silent || !dismissedInCurrentVisit) {
+                        if (!silent || mayAutoPrompt()) {
                             _showPromptDialog.value = true
                             postUpdateNotification(appCtx, release)
                         }

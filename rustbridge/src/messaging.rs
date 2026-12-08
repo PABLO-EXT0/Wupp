@@ -12,7 +12,7 @@ use whatsapp_rust::upload::{UploadOptions, UploadResponse};
 use whatsapp_rust::wacore::download::MediaType;
 use whatsapp_rust::wacore::proto_helpers::build_reaction_message;
 use whatsapp_rust::wacore::types::message_ref::{MessageId, MessageRef};
-use whatsapp_rust::wacore_binary::JidExt;
+use whatsapp_rust::wacore_binary::{Jid, JidExt};
 use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 
@@ -45,6 +45,12 @@ fn bot_edit_kind(info: &MessageInfo) -> &'static str {
     }
 }
 
+/// True for a message someone sent you through their broadcast list (not status updates,
+/// and not your own list messages, which stay with the list).
+fn is_received_broadcast_list(chat: &Jid, is_from_me: bool) -> bool {
+    !is_from_me && chat.is_broadcast_list() && !chat.is_status_broadcast()
+}
+
 pub async fn normalize_message(
     runtime: &Arc<BridgeRuntime>,
     info: &MessageInfo,
@@ -52,7 +58,14 @@ pub async fn normalize_message(
     from_history: bool,
 ) -> NormalizedItem {
     let base = raw_msg.get_base_message();
-    let raw_chat_jid = canonical_jid_str(&info.source.chat.to_string());
+    // A broadcast list message you receive belongs in the sender's own chat, like WhatsApp
+    // shows it. Its chat is the sender's list (`<id>@broadcast`), which Wupp never lists.
+    let is_broadcast = is_received_broadcast_list(&info.source.chat, info.source.is_from_me);
+    let raw_chat_jid = if is_broadcast {
+        canonical_jid_str(&info.source.sender.to_non_ad().to_string())
+    } else {
+        canonical_jid_str(&info.source.chat.to_string())
+    };
     let rec_alt_hint = info
         .source
         .recipient_alt
@@ -72,7 +85,10 @@ pub async fn normalize_message(
     {
         (raw_chat_jid, rec_alt_hint)
     } else {
-        resolve_dm_chat_pair_local(runtime, &raw_chat_jid, &[&rec_alt_hint, &alt_sender_hint]).await
+        // The sender's alt names the chat only when they sent it. On your own message the
+        // sender is you, and only `recipient_alt` says who the chat is with.
+        let chat_sender_hint = if info.source.is_from_me { "" } else { alt_sender_hint.as_str() };
+        resolve_dm_chat_pair_local(runtime, &raw_chat_jid, &[rec_alt_hint.as_str(), chat_sender_hint]).await
     };
     let raw_sender = canonical_jid_str(&info.source.sender.to_string());
     let initial_sender = if (info.source.is_group || info.source.chat.is_group())
@@ -549,6 +565,7 @@ pub async fn normalize_message(
         "hasMemberLabel": member_label.is_some(),
         "hdParentId": extract_dual_upload_parent_id(raw_msg),
         "albumParentId": extract_album_parent_id(raw_msg),
+        "isBroadcast": is_broadcast,
         "reactionSummary": "",
         "isSync": from_history,
         "linkPreview": link_preview,
@@ -2113,7 +2130,9 @@ pub async fn send_text_message(
         .map(|s| canonical_jid_str(&s))
         .collect::<Vec<_>>();
 
-    if !ghost_typing && !runtime.ghost_presence.load(std::sync::atomic::Ordering::Relaxed) {
+    // Channels have no typing state; a post is just the message.
+    let is_channel = to.is_newsletter();
+    if !is_channel && !ghost_typing && !runtime.ghost_presence.load(std::sync::atomic::Ordering::Relaxed) {
         let _ = client.chatstate().send_paused(&to).await;
     }
 
@@ -2128,7 +2147,7 @@ pub async fn send_text_message(
     mark_forwarded(&mut message, forward);
 
     let canonical_to = canonical_jid_str(&to.to_string());
-    let eph_secs = runtime.chat_ephemeral_secs(&canonical_to);
+    let eph_secs = if is_channel { 0 } else { runtime.chat_ephemeral_secs(&canonical_to) };
     let mut opts = with_chosen_message_id(SendOptions::default(), message_id)?;
     if eph_secs > 0 {
         opts = opts.with_ephemeral_expiration(eph_secs);
@@ -3463,6 +3482,20 @@ mod tests {
         // An HD copy is linked too, but it is not an album.
         assert_eq!(extract_album_parent_id(&album_photo(A::HD_IMAGE_DUAL_UPLOAD, "P1")), "");
         assert_eq!(extract_album_parent_id(&wa::Message::default()), "");
+    }
+
+    #[test]
+    fn broadcast_list_message_goes_to_the_sender_chat() {
+        let list: Jid = "1691046288@broadcast".parse().unwrap();
+        assert!(is_received_broadcast_list(&list, false));
+        // Your own list messages stay with the list.
+        assert!(!is_received_broadcast_list(&list, true));
+        let status: Jid = "status@broadcast".parse().unwrap();
+        assert!(!is_received_broadcast_list(&status, false));
+        let person: Jid = "966500000000@s.whatsapp.net".parse().unwrap();
+        assert!(!is_received_broadcast_list(&person, false));
+        let group: Jid = "120363000000000000@g.us".parse().unwrap();
+        assert!(!is_received_broadcast_list(&group, false));
     }
 
     fn labelled_text(label: Option<&str>, ts: Option<i64>) -> wa::Message {

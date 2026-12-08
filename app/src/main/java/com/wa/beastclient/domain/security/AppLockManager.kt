@@ -40,6 +40,8 @@ data class AppLockConfig(
     val mode: AppLockMode = AppLockMode.OFF,
     val timeout: AppLockTimeout = AppLockTimeout.IMMEDIATE,
     val hideInRecents: Boolean = true,
+    /** Show who wrote and what they said in notifications even while Wupp is locked. */
+    val showNotificationContentWhileLocked: Boolean = false,
     val hideLockedChatsBehindLock: Boolean = false,
     val allowScreenshots: Boolean = true,
     val hasCustomPin: Boolean = false,
@@ -60,6 +62,7 @@ object AppLockManager {
     private const val KEY_MODE = "applock_mode"
     private const val KEY_TIMEOUT = "applock_timeout"
     private const val KEY_HIDE_RECENTS = "applock_hide_recents"
+    private const val KEY_NOTIF_CONTENT_WHILE_LOCKED = "applock_notification_content_while_locked"
     private const val KEY_HIDE_LOCKED_CHATS = "applock_hide_locked_chats"
     private const val KEY_ALLOW_SCREENSHOTS = "applock_allow_screenshots"
     private const val KEY_PIN_SALT = "applock_pin_salt"
@@ -105,6 +108,7 @@ object AppLockManager {
                 mode = effectiveMode,
                 timeout = AppLockTimeout.fromStorageKey(prefs.getString(KEY_TIMEOUT, null)),
                 hideInRecents = prefs.getBoolean(KEY_HIDE_RECENTS, true),
+                showNotificationContentWhileLocked = prefs.getBoolean(KEY_NOTIF_CONTENT_WHILE_LOCKED, false),
                 hideLockedChatsBehindLock = prefs.getBoolean(KEY_HIDE_LOCKED_CHATS, false) || hasSecretCode,
                 allowScreenshots = prefs.getBoolean(KEY_ALLOW_SCREENSHOTS, true),
                 hasCustomPin = hasPin,
@@ -297,6 +301,11 @@ object AppLockManager {
     fun setTimeout(timeout: AppLockTimeout) {
         prefs.edit().putString(KEY_TIMEOUT, timeout.storageKey).apply()
         _config.value = _config.value.copy(timeout = timeout)
+    }
+
+    fun setShowNotificationContentWhileLocked(show: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIF_CONTENT_WHILE_LOCKED, show).apply()
+        _config.value = _config.value.copy(showNotificationContentWhileLocked = show)
     }
 
     fun setHideInRecents(hide: Boolean) {

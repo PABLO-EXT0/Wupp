@@ -51,6 +51,65 @@ internal fun collectStickerLookupKeys(
     }
 }
 
+/** Download id the bridge gives a sticker favorited in the official app; must match `SYNCED_FAVORITE_PREFIX`. */
+internal const val SYNCED_FAVORITE_PREFIX = "favsync_"
+
+/** One sticker starred ([isFavorite]) or unstarred on the phone, from the bridge's `FAVORITE_STICKERS`. */
+internal data class SyncedFavoriteSticker(
+    val id: String,
+    val sha256: String,
+    val isFavorite: Boolean,
+    val timestamp: Long
+)
+
+internal fun parseSyncedFavoriteStickers(json: JSONObject): List<SyncedFavoriteSticker> {
+    val arr = json.optJSONArray("items") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        val id = o.optString("id").trim()
+        val sha = o.optString("sha256").trim().lowercase()
+        if (!id.startsWith(SYNCED_FAVORITE_PREFIX) || sha.length != 64) return@mapNotNull null
+        SyncedFavoriteSticker(id, sha, o.optBoolean("isFavorite", false), o.optLong("timestamp", 0L))
+    }
+}
+
+/**
+ * Favorites after the phone's changes: a sticker starred there is added (waiting for its picture,
+ * so with no file yet) unless it's already a favorite here; one unstarred there is dropped,
+ * whichever device starred it. Returns the new list and the hashes that were dropped.
+ */
+internal fun applySyncedFavorites(
+    current: List<FavoriteStickerRecord>,
+    changes: List<SyncedFavoriteSticker>,
+    now: Long
+): Pair<List<FavoriteStickerRecord>, Set<String>> {
+    var records = current
+    val removed = mutableSetOf<String>()
+    changes.forEach { change ->
+        if (change.isFavorite) {
+            removed.remove(change.sha256)
+            val known = records.any { it.sha256.equals(change.sha256, ignoreCase = true) || it.messageId == change.id }
+            if (!known) {
+                records = listOf(
+                    FavoriteStickerRecord(
+                        key = change.sha256,
+                        sha256 = change.sha256,
+                        filePath = "",
+                        originalPath = "",
+                        messageId = change.id,
+                        addedAt = change.timestamp.takeIf { it > 0L } ?: now
+                    )
+                ) + records
+            }
+        } else {
+            val before = records.size
+            records = records.filterNot { it.sha256.equals(change.sha256, ignoreCase = true) || it.messageId == change.id }
+            if (records.size != before) removed.add(change.sha256)
+        }
+    }
+    return records to removed
+}
+
 internal fun isStickerMatchedByFavoriteKeys(
     sha256: String?,
     localPath: String?,
@@ -225,6 +284,39 @@ class StickerFavoritesStore private constructor(context: Context) {
             _favorites.value = mergeKeys(nextPrefsKeys, nextRecords)
             true
         }
+    }
+
+    /** Applies stickers starred or unstarred in the official app. */
+    @Synchronized
+    internal fun applySynced(changes: List<SyncedFavoriteSticker>) {
+        if (changes.isEmpty()) return
+        val current = _records.value
+        val (next, removedShas) = applySyncedFavorites(current, changes, System.currentTimeMillis())
+        if (next == current) return
+        current.filterNot { it in next }.forEach { deleteManagedCopyIfOwned(it.filePath) }
+        val nextPrefsKeys = loadFavoriteKeys().filterNot { it in removedShas }.toSet()
+        saveManifest(next)
+        prefs.edit().putStringSet(KEY_FAVORITES, nextPrefsKeys).apply()
+        _records.value = next
+        _favorites.value = mergeKeys(nextPrefsKeys, next)
+    }
+
+    /** Favorites from the phone whose picture isn't on this phone yet. */
+    fun syncedWaitingForPicture(): List<String> = _records.value
+        .filter { it.messageId.startsWith(SYNCED_FAVORITE_PREFIX) }
+        .filter { rec -> rec.filePath.isBlank() || !File(rec.filePath).let { it.exists() && it.length() > 0L } }
+        .map { it.messageId }
+
+    /** Stores the downloaded picture of a favorite from the phone. */
+    @Synchronized
+    fun attachSyncedPicture(id: String, downloadedPath: String) {
+        val current = _records.value
+        val rec = current.firstOrNull { it.messageId == id } ?: return
+        val kept = persistStickerCopy(rec.key, downloadedPath).ifBlank { return }
+        val next = current.map { if (it.messageId == id) it.copy(filePath = kept, originalPath = downloadedPath) else it }
+        saveManifest(next)
+        _records.value = next
+        _favorites.value = mergeKeys(loadFavoriteKeys(), next)
     }
 
     fun toggleFavorite(key: String): Boolean {

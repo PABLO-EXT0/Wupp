@@ -2,8 +2,7 @@ package com.wa.beastclient.ui
 
 import com.wa.beastclient.data.db.StatusEntity
 import com.wa.beastclient.domain.stealth.StealthMatrixManager
-import com.wa.beastclient.ui.components.READ_MORE_MAX_LINES
-import com.wa.beastclient.ui.components.READ_MORE_SHOWN_LINES
+import com.wa.beastclient.ui.components.READ_MORE_LINES
 import com.wa.beastclient.ui.components.partitionOwnAndContactStatuses
 import com.wa.beastclient.ui.components.readMoreCut
 import org.junit.Assert.assertEquals
@@ -14,19 +13,20 @@ import org.junit.Test
 
 class Dec7IssueFixes2Test {
 
-    // #558: tall messages of short lines fold by line count, whoever sent them
+    // #558, #581: tall messages of short lines fold by line count, whoever sent them
     @Test
     fun readMore_foldsManyShortLines() {
-        val tall = (1..READ_MORE_MAX_LINES + 1).joinToString("\n") { "item $it" }
+        val tall = (1..READ_MORE_LINES + 5).joinToString("\n") { "item $it" }
         val cut = readMoreCut(tall)
         assertNotNull(cut)
-        assertEquals(READ_MORE_SHOWN_LINES, cut!!.lines().size)
+        assertEquals(READ_MORE_LINES, cut!!.lines().size)
         assertTrue(tall.startsWith(cut))
     }
 
     @Test
     fun readMore_keepsShortLineListsWhole() {
-        val list = (1..READ_MORE_MAX_LINES).joinToString("\n") { "item $it" }
+        // Two lines more than the first part is too little to hide.
+        val list = (1..READ_MORE_LINES + 2).joinToString("\n") { "item $it" }
         assertNull(readMoreCut(list))
     }
 

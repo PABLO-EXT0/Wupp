@@ -33,6 +33,19 @@ object FrameJankMonitor {
     @Volatile
     var opening: Boolean = false
 
+    /**
+     * True while Smooth mode is on "auto" and still off. Then steady slow scrolling calls
+     * [onSlowScrolling] once (see [SlowScrollJudge]).
+     */
+    @Volatile
+    var watchForSlowScrolling: Boolean = false
+
+    /** Called on the frame-metrics thread, at most once per app run. */
+    @Volatile
+    var onSlowScrolling: (() -> Unit)? = null
+
+    private val slowJudge = SlowScrollJudge()
+
     fun attach(activity: Activity) {
         val handlerThread = thread ?: HandlerThread("wupp-frame-metrics").also {
             it.start()
@@ -52,6 +65,11 @@ object FrameJankMonitor {
             }
             tally.record(total, deadline)
             byScreen.record(screenLabel(screen, opening), total, deadline)
+            // Screen transitions are heavy on every phone, so only settled frames count here.
+            if (watchForSlowScrolling && !opening && slowJudge.record(total, deadline)) {
+                watchForSlowScrolling = false
+                onSlowScrolling?.invoke()
+            }
             val now = SystemClock.elapsedRealtime()
             if (now - lastReport >= REPORT_EVERY_MS) {
                 lastReport = now
@@ -70,6 +88,38 @@ object FrameJankMonitor {
 }
 
 private const val MIN_FRAMES_PER_SCREEN = 30
+
+/**
+ * Decides when a phone is too slow for the live blur: [windowsNeeded] windows of [windowFrames]
+ * frames in a row where at least [slowShare] of frames took over twice their time (each one drops
+ * a frame or more). A phone under 20 fps on a 60–90 Hz screen hits that on nearly every frame; a
+ * phone that's fine sees a few percent at most. Fires once, then stays quiet.
+ * Not thread-safe: fed from the frame-metrics thread.
+ */
+internal class SlowScrollJudge(
+    private val windowFrames: Int = 240,
+    private val slowShare: Double = 0.25,
+    private val windowsNeeded: Int = 2
+) {
+    private var frames = 0
+    private var slow = 0
+    private var badWindows = 0
+    private var fired = false
+
+    /** True once, on the frame that completes the last slow window. */
+    fun record(totalNs: Long, deadlineNs: Long): Boolean {
+        if (fired || deadlineNs <= 0) return false
+        frames++
+        if (totalNs > deadlineNs * 2) slow++
+        if (frames < windowFrames) return false
+        badWindows = if (slow >= windowFrames * slowShare) badWindows + 1 else 0
+        frames = 0
+        slow = 0
+        if (badWindows < windowsNeeded) return false
+        fired = true
+        return true
+    }
+}
 
 /** "chat" while reading a chat, "chat-open" while it slides in. */
 internal fun screenLabel(screen: String, opening: Boolean): String =

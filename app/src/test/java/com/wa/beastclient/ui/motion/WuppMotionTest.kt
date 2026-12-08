@@ -20,6 +20,17 @@ class WuppMotionTest {
     }
 
     @Test
+    fun backGestureNeverRunsAheadOfTheFinger() {
+        // #573: with the screen easing, a third of the way in the chat was most of the way gone.
+        assertTrue(WuppMotion.ScreenEasing.transform(0.33f) > 0.6f)
+        var t = 0f
+        while (t <= 1f) {
+            assertEquals(t, WuppMotion.GestureEasing.transform(t), 0.0001f)
+            t += 0.05f
+        }
+    }
+
+    @Test
     fun screenChangeIsShortAndDoesNotOvershoot() {
         assertTrue(WuppMotion.SCREEN_MS in 200..350)
         // The easing never goes past the end value (no bounce).

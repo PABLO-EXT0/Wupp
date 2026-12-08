@@ -503,8 +503,11 @@ async fn sync_inner(
                         local_avatar = out_path.to_string_lossy().into_owned();
                     }
                 }
+                // Owners and admins can post; followers only read.
+                let can_post = matches!(nl.role, Some(NewsletterRole::Owner) | Some(NewsletterRole::Admin));
                 ch_batch.push(json!({
                     "jid": nl_jid,
+                    "canPost": can_post,
                     "name": nl.name,
                     "description": nl.description.unwrap_or_default(),
                     "isMuted": nl.muted.unwrap_or(false),
@@ -960,8 +963,31 @@ pub async fn resolve_participant_names_json(runtime: &BridgeRuntime, jids_csv: &
     Value::Object(map).to_string()
 }
 
+/// The account's own phone-number and LID JIDs (canonical), blank when not known yet.
+fn own_identity_jids(runtime: &BridgeRuntime) -> (String, String) {
+    runtime
+        .client_arc()
+        .map(|c| {
+            let snap = c.persistence_manager().get_device_snapshot();
+            (
+                snap.pn.as_ref().map(|j| canonical_jid_str(&j.to_string())).unwrap_or_default(),
+                snap.lid.as_ref().map(|j| canonical_jid_str(&j.to_string())).unwrap_or_default(),
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// True when `alt` is your own number or LID but `chat` is someone else. On a message you sent,
+/// the sender (and its alt) is you, so pairing it with the chat would file that person's chat
+/// under your own number. That happens to people who hide their number behind a username.
+pub(crate) fn is_own_alt_for_other_chat(chat: &str, alt: &str, own_pn: &str, own_lid: &str) -> bool {
+    let is_own = |j: &str| !j.is_empty() && ((!own_pn.is_empty() && j == own_pn) || (!own_lid.is_empty() && j == own_lid));
+    is_own(alt) && !is_own(chat)
+}
+
 /// Resolves a DM JID into `(canonical_pn_or_original, alt_jid)` using strictly local SQLite state
 /// (explicit hints -> `whatsapp-rust` `get_lid_pn_entry` -> `wa_contacts`) with zero network calls.
+/// Never pairs someone else's chat with your own number or LID.
 pub async fn resolve_dm_chat_pair_local(
     runtime: &BridgeRuntime,
     raw_chat: &str,
@@ -983,11 +1009,14 @@ pub async fn resolve_dm_chat_pair_local(
         return (clean_chat, String::new());
     }
 
+    let (own_pn, own_lid) = own_identity_jids(runtime);
+    let foreign_self = |a: &str| is_own_alt_for_other_chat(&clean_chat, a, &own_pn, &own_lid);
+
     let want_suffix = if is_lid { "@s.whatsapp.net" } else { "@lid" };
     let mut alt = alt_hints
         .iter()
         .map(|h| canonical_jid_str(h))
-        .find(|h| !h.is_empty() && h.ends_with(want_suffix))
+        .find(|h| !h.is_empty() && h.ends_with(want_suffix) && !foreign_self(h))
         .unwrap_or_default();
 
     if alt.is_empty() {
@@ -999,6 +1028,9 @@ pub async fn resolve_dm_chat_pair_local(
                     } else if is_pn && !entry.lid.is_empty() {
                         alt = format!("{}@lid", entry.lid);
                     }
+                    if foreign_self(&alt) {
+                        alt.clear();
+                    }
                 }
             }
         }
@@ -1007,9 +1039,9 @@ pub async fn resolve_dm_chat_pair_local(
     if alt.is_empty() {
         if let Some(shared) = runtime.shared_db_arc() {
             if let Some(row) = get_contact_meta(&shared, &clean_chat).await {
-                if is_lid && row.jid.ends_with("@s.whatsapp.net") {
+                if is_lid && row.jid.ends_with("@s.whatsapp.net") && !foreign_self(&row.jid) {
                     alt = row.jid;
-                } else if is_pn && row.lid.ends_with("@lid") {
+                } else if is_pn && row.lid.ends_with("@lid") && !foreign_self(&row.lid) {
                     alt = row.lid;
                 }
             }

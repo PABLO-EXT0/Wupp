@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import com.wa.beastclient.data.db.WaDao
 import com.wa.beastclient.domain.accounts.AccountManager
 import kotlinx.coroutines.CoroutineScope
@@ -330,6 +331,42 @@ object EagerMediaVault {
             }.getOrNull()
         }
 
+    /** Outgoing documents live here, one folder each, so they keep their real file name. */
+    fun outboundDocsDir(context: Context): File = File(mediaDir(context), "outbound").apply { mkdirs() }
+
+    /** True for a file already staged by [copyUriToNamedFile]: it can be sent as it is. */
+    fun isStagedOutboundDoc(context: Context, file: File): Boolean =
+        file.parentFile?.parentFile == outboundDocsDir(context)
+
+    /** The name the sending app gave [uri], like "Invoice.pdf", or null when it has none. */
+    fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
+        if (uri.scheme.equals("file", ignoreCase = true)) return@runCatching uri.lastPathSegment
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /**
+     * Copies [uri] to a new file called [fileName], in its own folder so two files with the same
+     * name never clash. Documents go out under this name, like they do in WhatsApp.
+     */
+    suspend fun copyUriToNamedFile(context: Context, uri: Uri, fileName: String): File? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureDirectories(context)
+                val dir = File(outboundDocsDir(context), "${System.currentTimeMillis()}_${System.nanoTime() % 100_000}")
+                dir.mkdirs()
+                val dest = File(dir, fileName)
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output) }
+                } ?: run {
+                    dir.deleteRecursively()
+                    return@withContext null
+                }
+                dest
+            }.getOrNull()
+        }
+
     private fun readExifOrientation(path: String): Int = runCatching {
         android.media.ExifInterface(path).getAttributeInt(
             android.media.ExifInterface.TAG_ORIENTATION,
@@ -468,8 +505,13 @@ object EagerMediaVault {
             (mode == OutboundQualityMode.ORIGINAL && isDirectInlineImage && sourceFile.length() in 1L..(15L * 1024L * 1024L))
 
         if (keepOriginalUntouched) {
-            val outFile = if (sourceFile.parentFile == mediaDir(context)) {
+            val outFile = if (sourceFile.parentFile == mediaDir(context) || isStagedOutboundDoc(context, sourceFile)) {
                 sourceFile
+            } else if (!lowerMime.startsWith("image/") && !lowerMime.startsWith("video/") && sourceFile.name.isNotBlank()) {
+                // Documents keep their name: it is the name the other person sees.
+                val dir = File(outboundDocsDir(context), "${System.currentTimeMillis()}_${System.nanoTime() % 100_000}")
+                dir.mkdirs()
+                File(dir, sourceFile.name).also { dest -> sourceFile.copyTo(dest, overwrite = true) }
             } else {
                 val ext = sourceFile.extension.ifBlank {
                     when {

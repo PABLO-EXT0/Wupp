@@ -203,7 +203,10 @@ data class MessageEntity(
     val forwardingScore: Int = 0,
     /** Photos and videos sent together share their album's id; the chat shows them in one bubble. */
     @ColumnInfo(name = "album_parent_id", defaultValue = "")
-    val albumParentId: String = ""
+    val albumParentId: String = "",
+    /** Sent to you through the sender's broadcast list; it shows in their own chat with a broadcast icon. */
+    @ColumnInfo(name = "is_broadcast", defaultValue = "0")
+    val isBroadcast: Boolean = false
 )
 
 @Fts4(contentEntity = MessageEntity::class)

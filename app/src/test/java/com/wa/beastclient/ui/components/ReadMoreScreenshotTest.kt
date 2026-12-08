@@ -59,6 +59,36 @@ class ReadMoreScreenshotTest {
         assertEquals(0, emojiCut.length % 2)
     }
 
+    // #581: a received text of a few hundred characters folds too, not only very long ones.
+    @Test
+    fun mediumTextFolds() {
+        val medium = (1..20).joinToString(" ") { "Sentence number $it of a message." }
+        assertTrue(medium.length in 500..700)
+        assertTrue(readMoreCut(medium) != null)
+    }
+
+    // #581: a very long text opens step by step, like WhatsApp.
+    @Test
+    fun veryLongTextOpensStepByStep() {
+        val huge = (1..500).joinToString("\n") { "Line $it" }
+        val first = readMoreCut(huge, 0)!!
+        val second = readMoreCut(huge, 1)!!
+        val third = readMoreCut(huge, 2)!!
+        assertEquals(READ_MORE_LINES, first.lines().size)
+        assertEquals(READ_MORE_LINES + READ_MORE_STEP_LINES, second.lines().size)
+        assertEquals(READ_MORE_LINES + 2 * READ_MORE_STEP_LINES, third.lines().size)
+        assertTrue(huge.startsWith(third))
+        // Enough taps open it all.
+        assertNull(readMoreCut(huge, 9))
+
+        val prose = (1..900).joinToString(" ") { "Word$it" }
+        val p0 = readMoreCut(prose, 0)!!
+        val p1 = readMoreCut(prose, 1)!!
+        assertTrue(p0.length <= READ_MORE_CHARS)
+        assertTrue(p1.length in (READ_MORE_CHARS + 1)..(READ_MORE_CHARS + READ_MORE_STEP_CHARS))
+        assertTrue(prose.startsWith(p1))
+    }
+
     @Test
     fun longTextCollapsesAndOpensInPlace() {
         RuntimeEnvironment.setQualifiers("en-w411dp-h900dp-xxhdpi")
@@ -72,11 +102,11 @@ class ReadMoreScreenshotTest {
             msgType = "TEXT"
         )
         composeRule.setContent {
-            val expanded = remember { mutableStateMapOf<String, Boolean>() }
+            val opened = remember { mutableStateMapOf<String, Int>() }
             val readMore = remember {
                 ReadMoreState(
-                    isExpanded = { expanded[it] == true },
-                    expand = { expanded[it] = true },
+                    openedSteps = { opened[it] ?: 0 },
+                    expand = { opened[it] = (opened[it] ?: 0) + 1 },
                     canCollapse = { true }
                 )
             }

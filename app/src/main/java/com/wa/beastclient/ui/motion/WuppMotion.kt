@@ -3,6 +3,7 @@ package com.wa.beastclient.ui.motion
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,7 +57,27 @@ object WuppMotion {
                 slideOutHorizontally(screenOffsetSpec) { w -> pushExitOffset(w, isRtl) }
         }
 
-    /** Going back: the reverse of [push]. Also used while the back gesture is dragged. */
+    /**
+     * While the back gesture is dragged, Android moves the animation along with the finger. An
+     * eased curve there ran ahead of it: a third of the way in, the chat was already about
+     * three quarters gone and looked like it went back early (#573). Even, so the screen moves
+     * exactly as far as the finger has, and only leaves when you let go.
+     */
+    val GestureEasing = LinearEasing
+
+    private val gestureOffsetSpec: FiniteAnimationSpec<IntOffset> = tween(SCREEN_MS, easing = GestureEasing)
+
+    /** Going back with the back gesture: [pop], but following the finger evenly. */
+    fun predictivePop(isRtl: Boolean, reducedMotion: Boolean): ContentTransform =
+        if (reducedMotion) {
+            fadeIn(tween(REDUCED_FADE_MS, easing = GestureEasing)) togetherWith
+                fadeOut(tween(REDUCED_FADE_MS, easing = GestureEasing))
+        } else {
+            slideInHorizontally(gestureOffsetSpec) { w -> pushExitOffset(w, isRtl) } togetherWith
+                slideOutHorizontally(gestureOffsetSpec) { w -> pushEnterOffset(w, isRtl) }
+        }
+
+    /** Going back (back button, or a tap on the back arrow): the reverse of [push]. */
     fun pop(isRtl: Boolean, reducedMotion: Boolean): ContentTransform =
         if (reducedMotion) {
             fadeIn(tween(REDUCED_FADE_MS)) togetherWith fadeOut(tween(REDUCED_FADE_MS))

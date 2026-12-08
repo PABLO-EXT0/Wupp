@@ -686,6 +686,9 @@ pub async fn handle_sdk_event(runtime: Arc<BridgeRuntime>, event: Arc<Event>, cl
                 }),
             );
         }
+        Event::FavoriteStickerUpdate(fav) => {
+            crate::sticker_sync::handle_favorite_update(&runtime, fav).await;
+        }
         Event::PinUpdate(pin) => {
             let alt_jid = resolve_chat_alt_jid(&client, &pin.jid).await;
             runtime.emit_json(
@@ -1273,6 +1276,8 @@ async fn process_history_sync(runtime: Arc<BridgeRuntime>, lazy: LazyHistorySync
     let mut lid_to_pn: HashMap<String, String> = HashMap::new();
     let mut pn_to_lid: HashMap<String, String> = HashMap::new();
     if let Some(rem) = remainder {
+        // Stickers starred on the phone, for the sticker panel's favorites.
+        crate::sticker_sync::remember_history_favorites(&runtime, &rem.favorite_stickers).await;
         let mut history_lid_mappings: Vec<Value> = Vec::new();
         for mapping in &rem.phone_number_to_lid_mappings {
             if let (Some(pn), Some(lid)) = (mapping.pn_jid.as_deref(), mapping.lid_jid.as_deref()) {

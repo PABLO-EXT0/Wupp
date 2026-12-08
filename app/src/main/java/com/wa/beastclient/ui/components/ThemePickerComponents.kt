@@ -101,6 +101,8 @@ fun ThemeSelectorGrid(
     modifier: Modifier = Modifier,
     selectedAccent: WuppAccentColor = WuppAccentColor.DEFAULT,
     onSelectAccent: ((WuppAccentColor) -> Unit)? = null,
+    followSystemTheme: Boolean = false,
+    onToggleFollowSystemTheme: ((Boolean) -> Unit)? = null,
     pureBlackOled: Boolean = false,
     onTogglePureBlackOled: ((Boolean) -> Unit)? = null,
     dynamicMaterialYou: Boolean = false,
@@ -146,6 +148,45 @@ fun ThemeSelectorGrid(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (onToggleFollowSystemTheme != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(WuppRadius.Large))
+                    .background(colors.appSurface.copy(alpha = 0.55f))
+                    .toggleable(
+                        value = followSystemTheme,
+                        role = Role.Switch,
+                        onValueChange = { onToggleFollowSystemTheme.invoke(it) }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = stringResource(R.string.theme_follow_phone_title),
+                        color = colors.textPrimary,
+                        fontSize = WuppTextSize.Body,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.theme_follow_phone_subtitle),
+                        color = colors.textSecondary,
+                        fontSize = WuppTextSize.Label
+                    )
+                }
+                Switch(
+                    checked = followSystemTheme,
+                    onCheckedChange = null,
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = colors.accentGreen,
+                        checkedThumbColor = colors.accentGreen.contrastingContentColor()
+                    )
+                )
+            }
+        }
+
         // Horizontal scrollable or compact 2-col theme grid inside a constrained box when 10 themes exist
         val rows = WuppThemeMode.entries.chunked(2)
         rows.forEach { rowModes ->
@@ -536,6 +577,8 @@ fun ThemePickerDialog(
     onDismiss: () -> Unit,
     selectedAccent: WuppAccentColor = WuppAccentColor.DEFAULT,
     onSelectAccent: ((WuppAccentColor) -> Unit)? = null,
+    followSystemTheme: Boolean = false,
+    onToggleFollowSystemTheme: ((Boolean) -> Unit)? = null,
     pureBlackOled: Boolean = false,
     onTogglePureBlackOled: ((Boolean) -> Unit)? = null,
     dynamicMaterialYou: Boolean = false,
@@ -580,6 +623,8 @@ fun ThemePickerDialog(
                     onSelectTheme = onSelectTheme,
                     selectedAccent = selectedAccent,
                     onSelectAccent = onSelectAccent,
+                    followSystemTheme = followSystemTheme,
+                    onToggleFollowSystemTheme = onToggleFollowSystemTheme,
                     pureBlackOled = pureBlackOled,
                     onTogglePureBlackOled = onTogglePureBlackOled,
                     dynamicMaterialYou = dynamicMaterialYou,

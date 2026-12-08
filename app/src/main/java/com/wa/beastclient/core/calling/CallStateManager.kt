@@ -99,7 +99,6 @@ object CallStateManager {
         )
         telecomCoordinator = TelecomCallCoordinator(
             context = ctx,
-            scope = ioScope,
             onRemoteAnswer = { videoCall ->
                 mainScope.launch { answerIncomingCall(audioOnly = !videoCall) }
             },
@@ -111,6 +110,10 @@ object CallStateManager {
             },
             onSessionActiveChanged = { active ->
                 audioController?.telecomRoutingActive = active
+            },
+            // Volume or power pressed while a call rings, wherever you are, like WhatsApp (#587).
+            onSilenceRequested = {
+                mainScope.launch { silenceIncomingRing() }
             }
         ).also { it.registerApp() }
         // #346: ringback tone while the other phone rings, so you know the call is going through.

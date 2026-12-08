@@ -94,6 +94,7 @@
     <string name="chat_sticker_empty_title">Ancora nessuno sticker</string>
     <string name="chat_sticker_empty_desc">Gli sticker ricevuti o inviati nelle chat di WhatsApp compariranno qui automaticamente.</string>
     <string name="chat_sticker_favorites_title">Preferiti</string>
+    <string name="chat_sticker_favorites_empty">Nessuno sticker nei Preferiti. Tieni premuto uno sticker per aggiungerlo. Anche quelli che aggiungi ai Preferiti sul telefono compaiono qui.</string>
     <string name="chat_sticker_recent_title">Recenti</string>
     <string name="chat_sticker_create_title">Crea sticker</string>
     <string name="chat_sticker_empty_favorites">Ancora nessuno sticker preferito.\nTieni premuto uno sticker per aggiungerlo ai preferiti.</string>
@@ -201,7 +202,8 @@
     <string name="settings_look_classic_ui_title">Stile piatto classico</string>
     <string name="settings_look_classic_ui_subtitle">Sostituisce le pillole fluttuanti in vetro delle barre superiori, della navigazione e della casella di testo con barre piatte e piene</string>
     <string name="settings_look_smooth_mode_title">Modalità fluida</string>
-    <string name="settings_look_smooth_mode_subtitle">Disattiva la sfocatura del vetro in tempo reale per uno scorrimento fluido. Wupp la attiva da solo sui telefoni meno potenti.</string>
+    <string name="settings_look_smooth_mode_subtitle">Disattiva la sfocatura del vetro in tempo reale per uno scorrimento fluido. Wupp la attiva da solo sui telefoni meno potenti, o quando lo scorrimento resta lento.</string>
+    <string name="smooth_mode_auto_enabled">Lo scorrimento era lento, quindi Wupp ha attivato la modalità fluida. Puoi disattivarla nelle Impostazioni.</string>
     <string name="settings_look_compact_rows_title">Elenco chat compatto</string>
     <string name="settings_look_compact_rows_subtitle">Riduce lo spazio tra le righe per vedere più chat sullo schermo</string>
     <string name="settings_look_seconds_title">Mostra i secondi nell’orario</string>
@@ -486,6 +488,8 @@
     <string name="ui_telegram_community_join_telegram">Unisciti su Telegram</string>
     <string name="ui_telegram_community_not_now">Non ora</string>
     <string name="ui_theme_picker_material_you_dynamic_colors">Colori dinamici Material You</string>
+    <string name="theme_follow_phone_title">Segui il tema del telefono</string>
+    <string name="theme_follow_phone_subtitle">Chiaro o scuro, come il tuo telefono</string>
     <string name="ui_theme_picker_pure_black_oled_mode">Modalità OLED nero puro</string>
     <string name="ui_theme_picker_true_000000_black_surfaces_chrome">Sfondi e barre in vero nero #000000</string>
     <string name="ui_theme_picker_outgoing_bubble_tint">Colore dei fumetti inviati</string>
@@ -615,6 +619,13 @@
     <string name="ui_home_real_time_sync_stays_100" formatted="false">• La sincronizzazione in tempo reale resta attiva al 100%\n• Avvisi e suoni dei messaggi continuano a funzionare</string>
     <string name="ui_home_open_setting">Apri impostazione</string>
     <string name="ui_home_select_contact">Scegli contatto</string>
+    <plurals name="select_contact_count">
+        <item quantity="one">%1$d contatto</item>
+        <item quantity="many">%1$d contatti</item>
+        <item quantity="other">%1$d contatti</item>
+    </plurals>
+    <string name="select_contact_section_whatsapp">Contatti su WhatsApp</string>
+    <string name="select_contact_more_options">Altre opzioni</string>
     <string name="ui_home_new_contact">Nuovo contatto</string>
     <string name="ui_home_link_companion_device">Collega dispositivo complementare</string>
     <string name="ui_home_enter_your_full_phone_number">Inserisci il numero completo con il prefisso internazionale (solo cifre, es. 393401234567) per ricevere un codice di collegamento Wupp di 8 caratteri:</string>
@@ -1275,6 +1286,8 @@
     <string name="home_open_a_pre_filled_bug_report">Apri una segnalazione bug precompilata su GitHub</string>
     <string name="home_report_a_bug_issue">Segnala un bug</string>
     <string name="home_tester_channel_fetches_github_pre_releases">Canale tester: scarica le versioni preliminari da GitHub prima del rilascio pubblico.</string>
+    <string name="settings_update_popup_title">Avviso di aggiornamento</string>
+    <string name="settings_update_popup_subtitle">Mostra un avviso quando esce una nuova versione. Se è disattivato, le nuove versioni compaiono solo qui.</string>
     <string name="home_receive_pre_release_updates">Ricevi versioni preliminari</string>
     <string name="home_check_for_updates">Controlla aggiornamenti</string>
     <string name="home_updates_amp_github_support">Aggiornamenti e supporto GitHub</string>
@@ -2175,6 +2188,7 @@
     <string name="call_group_participant">Partecipante</string>
     <string name="chat_forwarded">Inoltrato</string>
     <string name="chat_forwarded_many_times">Inoltrato molte volte</string>
+    <string name="chat_broadcast_message">Trasmissione</string>
     <string name="forward_many_times_one_chat">Inoltrato molte volte: si può inviare a una chat alla volta.</string>
     <string name="home_hide_forwarded_flag">Nascondi etichetta Inoltrato</string>
     <string name="home_hide_forwarded_flag_info">Se attivo, i messaggi che inoltri da Wupp vengono inviati come nuovi messaggi e chi li riceve non vede \"Inoltrato\". Se disattivo, mostrano \"Inoltrato\", come su WhatsApp.</string>
@@ -2193,7 +2207,7 @@
     <string name="notification_action_muted">Chat silenziata</string>
     <string name="notification_action_mute_failed">Impossibile silenziare questa chat</string>
     <string name="settings_look_meta_ai_button_title">Pulsante Meta AI</string>
-    <string name="settings_look_meta_ai_button_subtitle">Mostra un piccolo pulsante Meta AI sopra Nuova chat. Compare quando hai già una chat con Meta AI in Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">Apre la tua chat con Meta AI dalla schermata Chat, come WhatsApp. Scegli dove mettere il pulsante o disattivalo.</string>
     <string name="chat_lists_mute_all">Silenzia tutte le chat di questa lista</string>
     <string name="chat_lists_unmute_all">Riattiva l’audio di tutte le chat di questa lista</string>
     <plurals name="chat_lists_muted_count">
@@ -2222,4 +2236,10 @@
         <item quantity="many">%1$d giorni</item>
         <item quantity="other">%1$d giorni</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">Sopra Nuova chat</string>
+    <string name="settings_meta_ai_place_top">Nella barra in alto</string>
+    <string name="settings_meta_ai_place_off">Disattivato</string>
+    <string name="applock_notif_content_title">Mostra i messaggi nelle notifiche quando è bloccato</string>
+    <string name="applock_notif_content_subtitle">Nomi e testo compaiono negli avvisi anche con Wupp bloccato. Le chat bloccate restano nascoste.</string>
+    <string name="share_nothing_readable">Wupp non è riuscito a leggere ciò che è stato condiviso. Prova a condividerlo di nuovo.</string>
 </resources>

@@ -94,6 +94,7 @@
     <string name="chat_sticker_empty_title">Aucun sticker pour le moment</string>
     <string name="chat_sticker_empty_desc">Les stickers reçus ou envoyés dans vos discussions WhatsApp apparaîtront ici automatiquement.</string>
     <string name="chat_sticker_favorites_title">Favoris</string>
+    <string name="chat_sticker_favorites_empty">Pas encore de stickers favoris. Appuyez longuement sur un sticker pour l\'ajouter. Ceux que vous ajoutez aux favoris sur votre téléphone apparaissent aussi ici.</string>
     <string name="chat_sticker_recent_title">Récents</string>
     <string name="chat_sticker_create_title">Créer un sticker</string>
     <string name="chat_sticker_empty_favorites">Aucun sticker favori pour le moment.\nAppuyez longuement sur un sticker pour l’ajouter aux favoris.</string>
@@ -201,7 +202,8 @@
     <string name="settings_look_classic_ui_title">Style plat classique</string>
     <string name="settings_look_classic_ui_subtitle">Remplace les pastilles flottantes en verre des barres du haut, de la navigation et de la zone de saisie par des barres pleines et plates</string>
     <string name="settings_look_smooth_mode_title">Mode fluide</string>
-    <string name="settings_look_smooth_mode_subtitle">Désactive le flou de verre en direct pour un défilement fluide. Wupp l’active tout seul sur les téléphones moins puissants.</string>
+    <string name="settings_look_smooth_mode_subtitle">Désactive le flou de verre en direct pour un défilement fluide. Wupp l’active tout seul sur les téléphones moins puissants, ou quand le défilement reste lent.</string>
+    <string name="smooth_mode_auto_enabled">Le défilement était lent, Wupp a donc activé le mode fluide. Vous pouvez le désactiver dans les paramètres.</string>
     <string name="settings_look_compact_rows_title">Liste des discussions compacte</string>
     <string name="settings_look_compact_rows_subtitle">Réduit l’espacement vertical pour afficher plus de discussions à l’écran</string>
     <string name="settings_look_seconds_title">Afficher les secondes dans l’heure</string>
@@ -486,6 +488,8 @@
     <string name="ui_telegram_community_join_telegram">Rejoindre sur Telegram</string>
     <string name="ui_telegram_community_not_now">Pas maintenant</string>
     <string name="ui_theme_picker_material_you_dynamic_colors">Couleurs dynamiques Material You</string>
+    <string name="theme_follow_phone_title">Suivre le thème du téléphone</string>
+    <string name="theme_follow_phone_subtitle">Clair ou sombre, comme votre téléphone</string>
     <string name="ui_theme_picker_pure_black_oled_mode">Mode OLED noir pur</string>
     <string name="ui_theme_picker_true_000000_black_surfaces_chrome">Fonds et barres en vrai noir #000000</string>
     <string name="ui_theme_picker_outgoing_bubble_tint">Couleur des bulles envoyées</string>
@@ -615,6 +619,13 @@
     <string name="ui_home_real_time_sync_stays_100" formatted="false">• La synchronisation en temps réel reste active à 100 %\n• Les alertes et sons des messages continuent de fonctionner</string>
     <string name="ui_home_open_setting">Ouvrir le réglage</string>
     <string name="ui_home_select_contact">Choisir un contact</string>
+    <plurals name="select_contact_count">
+        <item quantity="one">%1$d contact</item>
+        <item quantity="many">%1$d contacts</item>
+        <item quantity="other">%1$d contacts</item>
+    </plurals>
+    <string name="select_contact_section_whatsapp">Contacts sur WhatsApp</string>
+    <string name="select_contact_more_options">Plus d’options</string>
     <string name="ui_home_new_contact">Nouveau contact</string>
     <string name="ui_home_link_companion_device">Associer un appareil compagnon</string>
     <string name="ui_home_enter_your_full_phone_number">Saisissez votre numéro complet avec l’indicatif du pays (chiffres uniquement, ex. 33612345678) pour obtenir un code d’association Wupp de 8 caractères :</string>
@@ -1275,6 +1286,8 @@
     <string name="home_open_a_pre_filled_bug_report">Ouvre un rapport de bug prérempli sur GitHub</string>
     <string name="home_report_a_bug_issue">Signaler un bug</string>
     <string name="home_tester_channel_fetches_github_pre_releases">Canal de test : récupère les préversions GitHub avant leur sortie publique.</string>
+    <string name="settings_update_popup_title">Fenêtre de mise à jour</string>
+    <string name="settings_update_popup_subtitle">Affiche une fenêtre quand une nouvelle version sort. Désactivée, les nouvelles versions n\'apparaissent qu\'ici.</string>
     <string name="home_receive_pre_release_updates">Recevoir les préversions</string>
     <string name="home_check_for_updates">Rechercher des mises à jour</string>
     <string name="home_updates_amp_github_support">Mises à jour et support GitHub</string>
@@ -2175,6 +2188,7 @@
     <string name="call_group_participant">Participant</string>
     <string name="chat_forwarded">Transféré</string>
     <string name="chat_forwarded_many_times">Transféré plusieurs fois</string>
+    <string name="chat_broadcast_message">Diffusion</string>
     <string name="forward_many_times_one_chat">Transféré plusieurs fois : il ne peut être envoyé qu\'à une discussion à la fois.</string>
     <string name="home_hide_forwarded_flag">Masquer l\'étiquette Transféré</string>
     <string name="home_hide_forwarded_flag_info">Activé, les messages que vous transférez depuis Wupp sont envoyés comme de nouveaux messages : leurs destinataires ne voient pas \"Transféré\". Désactivé, ils affichent \"Transféré\", comme sur WhatsApp.</string>
@@ -2193,7 +2207,7 @@
     <string name="notification_action_muted">Discussion en sourdine</string>
     <string name="notification_action_mute_failed">Impossible de mettre cette discussion en sourdine</string>
     <string name="settings_look_meta_ai_button_title">Bouton Meta AI</string>
-    <string name="settings_look_meta_ai_button_subtitle">Affiche un petit bouton Meta AI au-dessus de Nouvelle discussion. Il apparaît dès que vous avez une discussion Meta AI dans Wupp.</string>
+    <string name="settings_look_meta_ai_button_subtitle">Ouvre votre discussion Meta AI depuis l’écran Discussions, comme WhatsApp. Choisissez où placer le bouton, ou désactivez-le.</string>
     <string name="chat_lists_mute_all">Mettre en sourdine toutes les discussions de cette liste</string>
     <string name="chat_lists_unmute_all">Réactiver le son de toutes les discussions de cette liste</string>
     <plurals name="chat_lists_muted_count">
@@ -2222,4 +2236,10 @@
         <item quantity="many">%1$d jours</item>
         <item quantity="other">%1$d jours</item>
     </plurals>
+    <string name="settings_meta_ai_place_fab">Au-dessus de Nouvelle discussion</string>
+    <string name="settings_meta_ai_place_top">Dans la barre du haut</string>
+    <string name="settings_meta_ai_place_off">Désactivé</string>
+    <string name="applock_notif_content_title">Afficher les messages dans les notifications verrouillé</string>
+    <string name="applock_notif_content_subtitle">Les noms et le texte s’affichent dans les alertes même quand Wupp est verrouillé. Les discussions verrouillées restent masquées.</string>
+    <string name="share_nothing_readable">Wupp n\'a pas pu lire ce qui a été partagé. Réessayez de le partager.</string>
 </resources>

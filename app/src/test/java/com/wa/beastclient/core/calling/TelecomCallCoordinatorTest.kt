@@ -1,7 +1,6 @@
 package com.wa.beastclient.core.calling
 
 import android.telecom.DisconnectCause
-import androidx.core.telecom.CallEndpointCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -11,17 +10,17 @@ class TelecomCallCoordinatorTest {
     @Test
     fun endpointTypeMapsCleanlyToCallAudioRouteAndBack() {
         val pairs = listOf(
-            CallEndpointCompat.TYPE_EARPIECE to CallAudioRoute.EARPIECE,
-            CallEndpointCompat.TYPE_SPEAKER to CallAudioRoute.SPEAKER,
-            CallEndpointCompat.TYPE_BLUETOOTH to CallAudioRoute.BLUETOOTH,
-            CallEndpointCompat.TYPE_WIRED_HEADSET to CallAudioRoute.WIRED_HEADSET
+            TelecomEndpointType.EARPIECE to CallAudioRoute.EARPIECE,
+            TelecomEndpointType.SPEAKER to CallAudioRoute.SPEAKER,
+            TelecomEndpointType.BLUETOOTH to CallAudioRoute.BLUETOOTH,
+            TelecomEndpointType.WIRED_HEADSET to CallAudioRoute.WIRED_HEADSET
         )
         for ((endpointType, route) in pairs) {
             assertEquals(route, mapTelecomEndpointTypeToRoute(endpointType))
             assertEquals(endpointType, mapRouteToTelecomEndpointType(route))
         }
-        assertNull(mapTelecomEndpointTypeToRoute(CallEndpointCompat.TYPE_UNKNOWN))
-        assertNull(mapTelecomEndpointTypeToRoute(CallEndpointCompat.TYPE_STREAMING))
+        assertNull(mapTelecomEndpointTypeToRoute(TelecomEndpointType.UNKNOWN))
+        assertNull(mapTelecomEndpointTypeToRoute(TelecomEndpointType.STREAMING))
     }
 
     @Test

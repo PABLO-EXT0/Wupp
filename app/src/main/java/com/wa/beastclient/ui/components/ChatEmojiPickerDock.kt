@@ -71,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -209,6 +210,8 @@ fun ChatEmojiPickerDock(
     onDeleteCustomSticker: (CustomStickerItem) -> Unit = {},
     onToggleFavorite: (MessageEntity) -> Unit = {},
     onCreateSticker: () -> Unit = {},
+    /** Called each time the sticker tab shows, to fetch favorites synced from the phone. */
+    onStickerTabShown: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(DockTab.STICKER) }
@@ -693,18 +696,21 @@ fun ChatEmojiPickerDock(
 
                     // Section index anchors for jumping and bottom bar highlights
                     // Items 0 and 1 are Create Sticker + Import WhatsApp actions
-                    val customSectionCount = if (filteredCustom.isNotEmpty()) 1 + filteredCustom.size else 0
-                    val favHeaderIndex = remember(customSectionCount, filteredRecent.size, filteredFavorites.size) {
-                        if (filteredFavorites.isNotEmpty()) 2 + customSectionCount + filteredRecent.size else -1
-                    }
-                    val cuppyHeaderIndex = remember(customSectionCount, filteredRecent.size, filteredFavorites.size, filteredCuppy.size) {
-                        if (filteredCuppy.isNotEmpty()) {
-                            2 + customSectionCount + filteredRecent.size + (if (filteredFavorites.isNotEmpty()) 1 + filteredFavorites.size else 0)
-                        } else -1
-                    }
+                    LaunchedEffect(Unit) { onStickerTabShown() }
 
-                    // Derived active section based on scroll offset
-                    val activeStickerSection by remember {
+                    val customSectionCount = if (filteredCustom.isNotEmpty()) 1 + filteredCustom.size else 0
+                    // Favorites always has a section (with a hint when empty), so the star always
+                    // has somewhere to go. Hidden only when a search finds no favorites.
+                    val showFavoritesSection = filteredFavorites.isNotEmpty() || searchQuery.isBlank()
+                    val favSectionSize = if (!showFavoritesSection) 0 else 1 + filteredFavorites.size.coerceAtLeast(1)
+                    val favHeaderIndex = if (showFavoritesSection) 2 + customSectionCount + filteredRecent.size else -1
+                    val cuppyHeaderIndex = if (filteredCuppy.isNotEmpty()) {
+                        2 + customSectionCount + filteredRecent.size + favSectionSize
+                    } else -1
+
+                    // Derived active section based on scroll offset. Keyed on the anchors, which
+                    // move as favorites and recents change.
+                    val activeStickerSection by remember(favHeaderIndex, cuppyHeaderIndex) {
                         derivedStateOf {
                             val firstVisible = stickerGridState.firstVisibleItemIndex
                             when {
@@ -786,7 +792,7 @@ fun ChatEmojiPickerDock(
                                 }
 
                                 // 3. "Favorites" Section Header + Items (Image 1 & 3)
-                                if (filteredFavorites.isNotEmpty()) {
+                                if (showFavoritesSection) {
                                     item(span = { GridItemSpan(5) }) {
                                         Text(
                                             text = stringResource(R.string.chat_sticker_favorites_title),
@@ -795,6 +801,19 @@ fun ChatEmojiPickerDock(
                                             fontWeight = FontWeight.SemiBold,
                                             modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 4.dp)
                                         )
+                                    }
+
+                                    if (filteredFavorites.isEmpty()) {
+                                        item(span = { GridItemSpan(5) }, key = "fav_empty") {
+                                            Text(
+                                                text = stringResource(R.string.chat_sticker_favorites_empty),
+                                                color = colors.textSecondary,
+                                                fontSize = WuppTextSize.BodySmall,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                                            )
+                                        }
                                     }
 
                                     items(filteredFavorites, key = { "fav_${it.id}" }) { stickerMsg ->
